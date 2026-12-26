@@ -8,14 +8,55 @@ mod linux;
 #[cfg(target_os = "linux")]
 use linux as imp;
 
+mod devices;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VirtualMic {
+    /// `sink` is where MixCue writes; `source` is what the user picks as microphone in other apps.
     Ready { sink: String, source: String },
-    Missing { hint: String },
+    /// `installable`: `install_virtual_mic` can set it up for the user.
+    Missing { installable: bool },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Vendor {
+    pub name: &'static str,
+    pub url: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallStep {
+    Downloading,
+    Verifying,
+    Extracting,
+    /// The OS is showing its own prompts (UAC, driver consent).
+    WaitingForUser,
+    Detecting,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstallError {
+    Unsupported,
+    Download(String),
+    ChecksumMismatch,
+    Extract(String),
+    Cancelled,
+    Setup(String),
+    NotDetected,
 }
 
 pub fn ensure_virtual_mic() -> VirtualMic {
     imp::ensure_virtual_mic()
+}
+
+/// Blocking; run it off the UI thread. `progress` is called on the calling thread.
+pub fn install_virtual_mic(progress: &dyn Fn(InstallStep)) -> Result<VirtualMic, InstallError> {
+    imp::install_virtual_mic(progress)
+}
+
+/// Third-party product that provides the virtual mic, for attribution in the UI.
+pub fn virtual_mic_vendor() -> Option<Vendor> {
+    imp::vendor()
 }
 
 pub fn release_virtual_mic() {

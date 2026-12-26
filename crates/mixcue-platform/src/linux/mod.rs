@@ -1,7 +1,7 @@
 //! Creates the virtual mic with `pactl` (PulseAudio or PipeWire-pulse): a null sink receives
 //! MixCue's output and a remap source over its monitor is what apps see as a microphone.
 
-use crate::VirtualMic;
+use crate::{InstallError, InstallStep, Vendor, VirtualMic};
 use std::process::Command;
 
 const SINK: &str = "mixcue_sink";
@@ -19,7 +19,7 @@ fn has(kind: &str, name: &str) -> bool {
 
 pub fn ensure_virtual_mic() -> VirtualMic {
     if pactl(&["info"]).is_none() {
-        return VirtualMic::Missing { hint: "pactl not found (install pulseaudio-utils or pipewire-pulse)".into() };
+        return VirtualMic::Missing { installable: false };
     }
     if !has("sinks", SINK) {
         let props = format!("sink_name={SINK}");
@@ -33,8 +33,16 @@ pub fn ensure_virtual_mic() -> VirtualMic {
     if has("sinks", SINK) && has("sources", SOURCE) {
         VirtualMic::Ready { sink: SINK.into(), source: SOURCE.into() }
     } else {
-        VirtualMic::Missing { hint: "could not create the virtual mic with pactl".into() }
+        VirtualMic::Missing { installable: false }
     }
+}
+
+pub fn install_virtual_mic(_: &dyn Fn(InstallStep)) -> Result<VirtualMic, InstallError> {
+    Err(InstallError::Unsupported)
+}
+
+pub fn vendor() -> Option<Vendor> {
+    None
 }
 
 pub fn release_virtual_mic() {

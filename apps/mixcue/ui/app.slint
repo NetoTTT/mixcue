@@ -1,16 +1,74 @@
+import { Button } from "std-widgets.slint";
+
+export enum MicState { ready, missing, installing, unsupported }
+
+component Card inherits Rectangle {
+    background: #1e2026;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: #2a2d35;
+}
+
 export component AppWindow inherits Window {
     title: "MixCue";
     preferred-width: 720px;
     preferred-height: 460px;
     background: #15161a;
+    default-font-size: 14px;
 
-    in property <string> mic-status;
+    in property <MicState> mic-state;
+    in property <string> mic-name;
+    in property <string> status;
+    in property <string> vendor-name;
+    callback install-mic();
+    callback open-vendor();
 
     VerticalLayout {
         padding: 24px;
-        spacing: 12px;
+        spacing: 16px;
+        alignment: start;
+
         Text { text: "MixCue"; font-size: 28px; font-weight: 700; color: #f2f2f5; }
-        Text { text: root.mic-status; font-size: 14px; color: #a0a3ad; }
-        Rectangle { }
+
+        Card {
+            VerticalLayout {
+                padding: 18px;
+                spacing: 10px;
+
+                if root.mic-state == MicState.ready: Text {
+                    text: @tr("Virtual microphone ready. In Discord or your game, choose \"{}\" as the microphone.", root.mic-name);
+                    color: #b9e4c2;
+                    wrap: word-wrap;
+                }
+                if root.mic-state == MicState.unsupported: Text {
+                    text: @tr("Could not create the virtual microphone on this system.");
+                    color: #f0b4b4;
+                    wrap: word-wrap;
+                }
+                if root.mic-state == MicState.missing || root.mic-state == MicState.installing: VerticalLayout {
+                    spacing: 10px;
+                    Text {
+                        text: @tr("MixCue needs a virtual microphone. It uses {}, free software by VB-Audio, downloaded from their official site.", root.vendor-name);
+                        color: #d6d8de;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        Button {
+                            text: @tr("Install");
+                            primary: true;
+                            enabled: root.mic-state == MicState.missing;
+                            clicked => { root.install-mic(); }
+                        }
+                        Button {
+                            text: @tr("About VB-Cable");
+                            clicked => { root.open-vendor(); }
+                        }
+                    }
+                }
+                if root.status != "": Text { text: root.status; color: #a0a3ad; wrap: word-wrap; }
+            }
+        }
     }
 }

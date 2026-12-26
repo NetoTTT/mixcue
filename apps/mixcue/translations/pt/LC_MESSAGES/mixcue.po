@@ -3,11 +3,47 @@ msgstr ""
 "Language: pt_BR\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 
-msgid "Virtual mic: {}"
-msgstr "Microfone virtual: {}"
+msgid "Virtual microphone ready. In Discord or your game, choose \"{}\" as the microphone."
+msgstr "Microfone virtual pronto. No Discord ou no jogo, escolha \"{}\" como microfone."
 
-msgid "ready ({})"
-msgstr "pronto ({})"
+msgid "Could not create the virtual microphone on this system."
+msgstr "Não foi possível criar o microfone virtual neste sistema."
 
-msgid "missing: {}"
-msgstr "ausente: {}"
+msgid "MixCue needs a virtual microphone. It uses {}, free software by VB-Audio, downloaded from their official site."
+msgstr "O MixCue precisa de um microfone virtual. Ele usa o {}, software gratuito da VB-Audio, baixado do site oficial deles."
+
+msgid "Install"
+msgstr "Instalar"
+
+msgid "About VB-Cable"
+msgstr "Sobre o VB-Cable"
+
+msgid "Downloading…"
+msgstr "Baixando…"
+
+msgid "Verifying the download…"
+msgstr "Verificando o download…"
+
+msgid "Preparing the installer…"
+msgstr "Preparando o instalador…"
+
+msgid "Confirm the Windows prompts to install the driver."
+msgstr "Confirme os avisos do Windows para instalar o driver."
+
+msgid "Looking for the new microphone…"
+msgstr "Procurando o novo microfone…"
+
+msgid "Installation cancelled."
+msgstr "Instalação cancelada."
+
+msgid "The downloaded file did not match the expected one. Install it from the VB-Audio site instead."
+msgstr "O arquivo baixado não é o esperado. Instale pelo site da VB-Audio."
+
+msgid "Installed, but Windows has not shown the device yet. Restart the computer and open MixCue again."
+msgstr "Instalado, mas o Windows ainda não mostrou o dispositivo. Reinicie o computador e abra o MixCue de novo."
+
+msgid "Download failed: {}"
+msgstr "Falha no download: {}"
+
+msgid "Installation failed: {}"
+msgstr "Falha na instalação: {}"
