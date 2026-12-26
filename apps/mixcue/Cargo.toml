@@ -4,6 +4,7 @@ description = "MixCue: plug-and-play soundboard that plays sounds into your micr
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 mixcue-core = { path = "../../crates/mixcue-core" }

@@ -21,3 +21,8 @@ pub fn ensure_virtual_mic() -> VirtualMic {
 pub fn release_virtual_mic() {
     imp::release_virtual_mic()
 }
+
+/// System UI language as a locale string, e.g. "pt-BR" or "en_US.UTF-8".
+pub fn system_language() -> String {
+    imp::system_language()
+}
