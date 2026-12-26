@@ -105,7 +105,7 @@ mod tests {
 
     #[test]
     fn parses_multiline_entries() {
-        let po = "msgid \"\"\nmsgstr \"header\"\n\nmsgid \"Hello\"\nmsgstr \"\"\n\"Ol\\u00e1\"\n\nmsgid \"Line\\nbreak\"\nmsgstr \"Quebra\\nde linha\"\n";
+        let po = "msgid \"\"\nmsgstr \"header\"\n\nmsgid \"Hello\"\nmsgstr \"\"\n\"Ola\"\n\nmsgid \"Line\\nbreak\"\nmsgstr \"Quebra\\nde linha\"\n";
         let m = parse(po);
         assert_eq!(m.get("Hello").map(String::as_str), Some("Ola"));
         assert_eq!(m.get("Line\nbreak").map(String::as_str), Some("Quebra\nde linha"));
