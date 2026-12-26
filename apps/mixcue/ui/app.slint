@@ -1,0 +1,16 @@
+export component AppWindow inherits Window {
+    title: "MixCue";
+    preferred-width: 720px;
+    preferred-height: 460px;
+    background: #15161a;
+
+    in property <string> mic-status;
+
+    VerticalLayout {
+        padding: 24px;
+        spacing: 12px;
+        Text { text: "MixCue"; font-size: 28px; font-weight: 700; color: #f2f2f5; }
+        Text { text: "Virtual mic: " + root.mic-status; font-size: 14px; color: #a0a3ad; }
+        Rectangle { }
+    }
+}

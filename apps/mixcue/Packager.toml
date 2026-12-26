@@ -1,0 +1,18 @@
+name = "mixcue"
+product-name = "MixCue"
+version = "0.1.0"
+identifier = "io.github.netottt.mixcue"
+publisher = "netottt"
+description = "Soundboard that plays sounds straight into your microphone"
+homepage = "https://github.com/NetoTTT/mixcue"
+out-dir = "../../target/packages"
+binaries-dir = "../../target/release"
+category = "AudioVideo"
+
+[[binaries]]
+path = "mixcue"
+main = true
+
+[nsis]
+installer-mode = "currentUser"
+languages = ["English", "PortugueseBR"]

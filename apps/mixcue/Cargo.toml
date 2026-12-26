@@ -1,0 +1,14 @@
+[package]
+name = "mixcue"
+description = "MixCue: plug-and-play soundboard that plays sounds into your microphone."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+mixcue-core = { path = "../../crates/mixcue-core" }
+mixcue-platform = { path = "../../crates/mixcue-platform" }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software"] }
+
+[build-dependencies]
+slint-build = "1.19"

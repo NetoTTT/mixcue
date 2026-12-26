@@ -1,0 +1,47 @@
+//! Creates the virtual mic with `pactl` (PulseAudio or PipeWire-pulse): a null sink receives
+//! MixCue's output and a remap source over its monitor is what apps see as a microphone.
+
+use crate::VirtualMic;
+use std::process::Command;
+
+const SINK: &str = "mixcue_sink";
+const SOURCE: &str = "mixcue_mic";
+
+fn pactl(args: &[&str]) -> Option<String> {
+    let out = Command::new("pactl").args(args).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn has(kind: &str, name: &str) -> bool {
+    pactl(&["list", "short", kind])
+        .is_some_and(|s| s.lines().any(|l| l.split('\t').nth(1) == Some(name)))
+}
+
+pub fn ensure_virtual_mic() -> VirtualMic {
+    if pactl(&["info"]).is_none() {
+        return VirtualMic::Missing { hint: "pactl not found (install pulseaudio-utils or pipewire-pulse)".into() };
+    }
+    if !has("sinks", SINK) {
+        let props = format!("sink_name={SINK}");
+        pactl(&["load-module", "module-null-sink", &props, "sink_properties=device.description=MixCue-Sink"]);
+    }
+    if !has("sources", SOURCE) {
+        let master = format!("master={SINK}.monitor");
+        let name = format!("source_name={SOURCE}");
+        pactl(&["load-module", "module-remap-source", &master, &name, "source_properties=device.description=MixCue-Mic"]);
+    }
+    if has("sinks", SINK) && has("sources", SOURCE) {
+        VirtualMic::Ready { sink: SINK.into(), source: SOURCE.into() }
+    } else {
+        VirtualMic::Missing { hint: "could not create the virtual mic with pactl".into() }
+    }
+}
+
+pub fn release_virtual_mic() {
+    let Some(mods) = pactl(&["list", "short", "modules"]) else { return };
+    for l in mods.lines().filter(|l| l.contains(SINK) || l.contains(SOURCE)) {
+        if let Some(id) = l.split('\t').next() {
+            pactl(&["unload-module", id]);
+        }
+    }
+}
