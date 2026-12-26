@@ -31,7 +31,9 @@ pub fn ensure_virtual_mic() -> VirtualMic {
         pactl(&["load-module", "module-remap-source", &master, &name, "source_properties=device.description=MixCue-Mic"]);
     }
     if has("sinks", SINK) && has("sources", SOURCE) {
-        VirtualMic::Ready { sink: SINK.into(), source: SOURCE.into() }
+        // libpulse reads this when cpal opens "default", so MixCue's output lands in the sink.
+        std::env::set_var("PULSE_SINK", SINK);
+        VirtualMic::Ready { source: "MixCue-Mic".into(), output: None, exclude_inputs: Vec::new() }
     } else {
         VirtualMic::Missing { installable: false }
     }

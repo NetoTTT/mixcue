@@ -12,8 +12,10 @@ mod devices;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VirtualMic {
-    /// `sink` is where MixCue writes; `source` is what the user picks as microphone in other apps.
-    Ready { sink: String, source: String },
+    /// `source` is what the user picks as microphone in other apps. `output` is the audio device
+    /// name prefix MixCue writes to (None: the default output, already routed by the platform).
+    /// `exclude_inputs` must never be captured as the real mic, or the signal would loop.
+    Ready { source: String, output: Option<String>, exclude_inputs: Vec<String> },
     /// `installable`: `install_virtual_mic` can set it up for the user.
     Missing { installable: bool },
 }

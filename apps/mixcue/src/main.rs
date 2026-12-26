@@ -5,13 +5,32 @@ mod i18n;
 slint::include_modules!();
 
 use i18n::tr;
+use mixcue_core::engine::{self, Engine};
 use mixcue_platform::{InstallError, InstallStep, VirtualMic};
+use std::cell::RefCell;
+
+thread_local! {
+    static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
+}
+
+fn start_engine(ui: &AppWindow, mic: &VirtualMic) {
+    let VirtualMic::Ready { output, exclude_inputs, .. } = mic else { return };
+    let exclude: Vec<&str> = exclude_inputs.iter().map(String::as_str).collect();
+    match engine::start(output.as_deref(), &exclude) {
+        Ok(e) => {
+            ui.set_status(i18n::trf("Your microphone ({}) is being sent through MixCue.", &[&e.input_name]).into());
+            ENGINE.with(|s| *s.borrow_mut() = Some(e));
+        }
+        Err(e) => ui.set_status(i18n::trf("Audio could not start: {}", &[&e.to_string()]).into()),
+    }
+}
 
 fn show_mic(ui: &AppWindow, mic: &VirtualMic) {
     match mic {
         VirtualMic::Ready { source, .. } => {
             ui.set_mic_state(MicState::Ready);
             ui.set_mic_name(source.into());
+            start_engine(ui, mic);
         }
         VirtualMic::Missing { installable: true } => ui.set_mic_state(MicState::Missing),
         VirtualMic::Missing { installable: false } => ui.set_mic_state(MicState::Unsupported),
@@ -54,10 +73,7 @@ fn install(ui: &AppWindow) {
         };
         let result = mixcue_platform::install_virtual_mic(&progress);
         let _ = weak.upgrade_in_event_loop(move |ui| match result {
-            Ok(mic) => {
-                ui.set_status("".into());
-                show_mic(&ui, &mic);
-            }
+            Ok(mic) => show_mic(&ui, &mic),
             Err(e) => {
                 ui.set_status(error_text(&e).into());
                 ui.set_mic_state(MicState::Missing);
@@ -97,6 +113,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     ui.run()?;
+    ENGINE.with(|s| s.borrow_mut().take());
     mixcue_platform::release_virtual_mic();
     Ok(())
 }

@@ -8,3 +8,5 @@ repository.workspace = true
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+cpal = "0.18"
+rtrb = "0.4"

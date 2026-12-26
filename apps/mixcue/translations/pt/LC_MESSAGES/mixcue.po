@@ -47,3 +47,9 @@ msgstr "Falha no download: {}"
 
 msgid "Installation failed: {}"
 msgstr "Falha na instalação: {}"
+
+msgid "Your microphone ({}) is being sent through MixCue."
+msgstr "Seu microfone ({}) está passando pelo MixCue."
+
+msgid "Audio could not start: {}"
+msgstr "Não foi possível iniciar o áudio: {}"
