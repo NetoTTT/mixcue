@@ -17,7 +17,7 @@ jobs:
         include:
           - os: windows-latest
             bin: mixcue.exe
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             bin: mixcue
     runs-on: ${{ matrix.os }}
     steps:
