@@ -33,9 +33,60 @@ pub fn ensure_virtual_mic() -> VirtualMic {
     if has("sinks", SINK) && has("sources", SOURCE) {
         // libpulse reads this when cpal opens "default", so MixCue's output lands in the sink.
         std::env::set_var("PULSE_SINK", SINK);
-        VirtualMic::Ready { source: "MixCue-Mic".into(), output: None, exclude_inputs: Vec::new() }
+        pin_real_source(None);
+        VirtualMic::Ready { source: "MixCue-Mic".into(), output: None, exclude_inputs: Vec::new(), moved_output: None }
     } else {
         VirtualMic::Missing { installable: false }
+    }
+}
+
+fn default_source() -> Option<String> {
+    pactl(&["get-default-source"]).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn real_sources() -> Vec<String> {
+    pactl(&["list", "short", "sources"])
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split('	').nth(1))
+        .filter(|n| *n != SOURCE && !n.ends_with(".monitor"))
+        .map(String::from)
+        .collect()
+}
+
+/// cpal captures "default"; when the default source is the virtual mic it would loop into itself,
+/// so libpulse is pointed at a real source instead.
+fn pin_real_source(preferred: Option<&str>) {
+    let current = default_source();
+    if current.as_deref() != Some(SOURCE) {
+        return;
+    }
+    let real = real_sources();
+    if let Some(s) = preferred.filter(|p| real.iter().any(|r| r == p)).map(String::from).or_else(|| real.into_iter().next()) {
+        std::env::set_var("PULSE_SOURCE", s);
+    }
+}
+
+pub fn set_virtual_mic_default(enable: bool, previous: Option<&str>) -> Result<Option<String>, String> {
+    if enable {
+        if !has("sources", SOURCE) {
+            return Err("virtual microphone not found".into());
+        }
+        let prev = default_source().filter(|s| s != SOURCE);
+        pactl(&["set-default-source", SOURCE]).ok_or("pactl set-default-source failed")?;
+        if let Some(p) = &prev {
+            std::env::set_var("PULSE_SOURCE", p);
+        }
+        Ok(prev)
+    } else {
+        let real = real_sources();
+        let target = previous
+            .filter(|p| real.iter().any(|r| r == p))
+            .map(String::from)
+            .or_else(|| real.into_iter().next())
+            .ok_or("no other microphone found")?;
+        pactl(&["set-default-source", &target]).ok_or("pactl set-default-source failed")?;
+        Ok(None)
     }
 }
 

@@ -1,4 +1,4 @@
-import { Button } from "std-widgets.slint";
+import { Button, Switch } from "std-widgets.slint";
 
 export enum MicState { ready, missing, installing, unsupported }
 
@@ -20,6 +20,9 @@ export component AppWindow inherits Window {
     in property <string> mic-name;
     in property <string> status;
     in property <string> vendor-name;
+    in property <string> notice;
+    in-out property <bool> default-mic;
+    callback default-mic-toggled(bool);
     callback install-mic();
     callback open-vendor();
 
@@ -39,6 +42,11 @@ export component AppWindow inherits Window {
                     text: @tr("Virtual microphone ready. In Discord or your game, choose \"{}\" as the microphone.", root.mic-name);
                     color: #b9e4c2;
                     wrap: word-wrap;
+                }
+                if root.mic-state == MicState.ready: Switch {
+                    text: @tr("Use MixCue as the default microphone");
+                    checked <=> root.default-mic;
+                    toggled => { root.default-mic-toggled(self.checked); }
                 }
                 if root.mic-state == MicState.unsupported: Text {
                     text: @tr("Could not create the virtual microphone on this system.");
@@ -68,6 +76,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 if root.status != "": Text { text: root.status; color: #a0a3ad; wrap: word-wrap; }
+                if root.notice != "": Text { text: root.notice; color: #e8cf8f; wrap: word-wrap; }
             }
         }
     }

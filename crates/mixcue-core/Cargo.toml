@@ -10,3 +10,4 @@ repository.workspace = true
 serde = { version = "1", features = ["derive"] }
 cpal = "0.18"
 rtrb = "0.4"
+serde_json = "1"

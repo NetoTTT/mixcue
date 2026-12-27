@@ -2,6 +2,8 @@ pub mod config;
 pub mod engine;
 pub mod i18n;
 pub mod mixer;
+pub mod settings;
 
 pub use config::{Config, Sound, TriggerMode};
 pub use mixer::Mixer;
+pub use settings::Settings;

@@ -53,3 +53,12 @@ msgstr "Seu microfone ({}) está passando pelo MixCue."
 
 msgid "Audio could not start: {}"
 msgstr "Não foi possível iniciar o áudio: {}"
+
+msgid "Your sound output was set to the virtual cable; it was moved back to {}."
+msgstr "A saída de som estava no cabo virtual; ela voltou para {}."
+
+msgid "Use MixCue as the default microphone"
+msgstr "Usar o MixCue como microfone padrão"
+
+msgid "Could not change the default microphone: {}"
+msgstr "Não foi possível alterar o microfone padrão: {}"

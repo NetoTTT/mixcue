@@ -6,11 +6,13 @@ slint::include_modules!();
 
 use i18n::tr;
 use mixcue_core::engine::{self, Engine};
+use mixcue_core::Settings;
 use mixcue_platform::{InstallError, InstallStep, VirtualMic};
 use std::cell::RefCell;
 
 thread_local! {
     static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
+    static SETTINGS: RefCell<Settings> = RefCell::new(Settings::load());
 }
 
 fn start_engine(ui: &AppWindow, mic: &VirtualMic) {
@@ -27,13 +29,43 @@ fn start_engine(ui: &AppWindow, mic: &VirtualMic) {
 
 fn show_mic(ui: &AppWindow, mic: &VirtualMic) {
     match mic {
-        VirtualMic::Ready { source, .. } => {
+        VirtualMic::Ready { source, moved_output, .. } => {
             ui.set_mic_state(MicState::Ready);
             ui.set_mic_name(source.into());
             start_engine(ui, mic);
+            if let Some(name) = moved_output {
+                ui.set_notice(i18n::trf("Your sound output was set to the virtual cable; it was moved back to {}.", &[name]).into());
+            }
+            let enabled = SETTINGS.with(|s| s.borrow().default_mic);
+            ui.set_default_mic(enabled);
+            if enabled {
+                set_default_mic(ui, true);
+            }
         }
         VirtualMic::Missing { installable: true } => ui.set_mic_state(MicState::Missing),
         VirtualMic::Missing { installable: false } => ui.set_mic_state(MicState::Unsupported),
+    }
+}
+
+fn set_default_mic(ui: &AppWindow, enable: bool) {
+    let previous = SETTINGS.with(|s| s.borrow().previous_default_mic.clone());
+    match mixcue_platform::set_virtual_mic_default(enable, previous.as_deref()) {
+        Ok(prev) => SETTINGS.with(|s| {
+            let mut s = s.borrow_mut();
+            s.default_mic = enable;
+            if enable {
+                if prev.is_some() {
+                    s.previous_default_mic = prev;
+                }
+            } else {
+                s.previous_default_mic = None;
+            }
+            let _ = s.save();
+        }),
+        Err(e) => {
+            ui.set_default_mic(!enable);
+            ui.set_notice(i18n::trf("Could not change the default microphone: {}", &[&e]).into());
+        }
     }
 }
 
@@ -104,6 +136,12 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_install_mic(move || {
         if let Some(ui) = weak.upgrade() {
             install(&ui);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_default_mic_toggled(move |on| {
+        if let Some(ui) = weak.upgrade() {
+            set_default_mic(&ui, on);
         }
     });
     ui.on_open_vendor(move || {
