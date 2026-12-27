@@ -54,15 +54,15 @@ fn real_sources() -> Vec<String> {
         .collect()
 }
 
-/// cpal captures "default"; when the default source is the virtual mic it would loop into itself,
-/// so libpulse is pointed at a real source instead.
+/// cpal captures "default"; an unpinned stream follows default-source changes and would loop into
+/// the virtual mic, so libpulse is pinned to a real source before the capture opens.
 fn pin_real_source(preferred: Option<&str>) {
-    let current = default_source();
-    if current.as_deref() != Some(SOURCE) {
-        return;
-    }
     let real = real_sources();
-    if let Some(s) = preferred.filter(|p| real.iter().any(|r| r == p)).map(String::from).or_else(|| real.into_iter().next()) {
+    let current = default_source().filter(|c| real.iter().any(|r| r == c));
+    if let Some(s) = current
+        .or_else(|| preferred.filter(|p| real.iter().any(|r| r == p)).map(String::from))
+        .or_else(|| real.into_iter().next())
+    {
         std::env::set_var("PULSE_SOURCE", s);
     }
 }
@@ -74,9 +74,6 @@ pub fn set_virtual_mic_default(enable: bool, previous: Option<&str>) -> Result<O
         }
         let prev = default_source().filter(|s| s != SOURCE);
         pactl(&["set-default-source", SOURCE]).ok_or("pactl set-default-source failed")?;
-        if let Some(p) = &prev {
-            std::env::set_var("PULSE_SOURCE", p);
-        }
         Ok(prev)
     } else {
         let real = real_sources();

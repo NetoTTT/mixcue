@@ -28,7 +28,7 @@ fn protect_output() -> Option<String> {
         return None;
     }
     let real = all.iter().find(|e| !is_virtual(e))?;
-    endpoints::set_defaults(fix_console.then_some(real.id.as_str()), fix_comm.then_some(real.id.as_str()));
+    endpoints::set_defaults(fix_console.then_some(real.id.as_str()), fix_comm.then_some(real.id.as_str())).ok()?;
     Some(real.name.clone())
 }
 
@@ -66,14 +66,14 @@ pub fn set_virtual_mic_default(enable: bool, previous: Option<&str>) -> Result<O
         let cable = cable(Flow::Capture).ok_or("virtual microphone not found")?;
         let (current, _) = endpoints::defaults(Flow::Capture);
         let previous = current.filter(|id| mics.iter().any(|e| &e.id == id && !is_virtual(e)));
-        endpoints::set_defaults(Some(&cable.id), Some(&cable.id));
+        endpoints::set_defaults(Some(&cable.id), Some(&cable.id)).map_err(|e| e.message())?;
         Ok(previous)
     } else {
         let target = previous
             .and_then(|p| mics.iter().find(|e| e.id == p && !is_virtual(e)).cloned())
             .or_else(|| first_real(Flow::Capture))
             .ok_or("no other microphone found")?;
-        endpoints::set_defaults(Some(&target.id), Some(&target.id));
+        endpoints::set_defaults(Some(&target.id), Some(&target.id)).map_err(|e| e.message())?;
         Ok(None)
     }
 }
@@ -86,8 +86,8 @@ pub fn install_virtual_mic(progress: &dyn Fn(InstallStep)) -> Result<VirtualMic,
     for _ in 0..20 {
         if cable(Flow::Render).is_some() && cable(Flow::Capture).is_some() {
             // The VB-Cable setup makes the cable the system default; give the user's devices back.
-            endpoints::set_defaults(out_console.as_deref(), out_comm.as_deref());
-            endpoints::set_defaults(in_console.as_deref(), in_comm.as_deref());
+            let _ = endpoints::set_defaults(out_console.as_deref(), out_comm.as_deref());
+            let _ = endpoints::set_defaults(in_console.as_deref(), in_comm.as_deref());
             return detect().ok_or(InstallError::NotDetected);
         }
         std::thread::sleep(std::time::Duration::from_millis(500));

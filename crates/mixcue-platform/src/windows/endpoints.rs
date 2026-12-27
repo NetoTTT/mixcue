@@ -123,19 +123,20 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
-pub fn set_defaults(console: Option<&str>, communications: Option<&str>) {
-    let Ok(p) = policy() else { return };
+pub fn set_defaults(console: Option<&str>, communications: Option<&str>) -> windows::core::Result<()> {
+    let p = policy()?;
     unsafe {
         if let Some(id) = console {
             let w = wide(id);
-            let _ = p.SetDefaultEndpoint(PCWSTR(w.as_ptr()), eConsole);
-            let _ = p.SetDefaultEndpoint(PCWSTR(w.as_ptr()), eMultimedia);
+            p.SetDefaultEndpoint(PCWSTR(w.as_ptr()), eConsole).ok()?;
+            p.SetDefaultEndpoint(PCWSTR(w.as_ptr()), eMultimedia).ok()?;
         }
         if let Some(id) = communications {
             let w = wide(id);
-            let _ = p.SetDefaultEndpoint(PCWSTR(w.as_ptr()), eCommunications);
+            p.SetDefaultEndpoint(PCWSTR(w.as_ptr()), eCommunications).ok()?;
         }
     }
+    Ok(())
 }
 
 /// Sets the endpoint's own name, the part before the parentheses in "Name (Driver)".
