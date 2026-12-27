@@ -48,7 +48,7 @@ fn real_sources() -> Vec<String> {
     pactl(&["list", "short", "sources"])
         .unwrap_or_default()
         .lines()
-        .filter_map(|l| l.split('	').nth(1))
+        .filter_map(|l| l.split('\t').nth(1))
         .filter(|n| *n != SOURCE && !n.ends_with(".monitor"))
         .map(String::from)
         .collect()
