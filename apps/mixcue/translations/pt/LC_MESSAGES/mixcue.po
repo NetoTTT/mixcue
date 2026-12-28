@@ -257,3 +257,6 @@ msgstr "Remover a pasta {} e seus {} sons do MixCue? Eles também saem das suas 
 
 msgid "Delete the list {}? Its sounds stay in MixCue."
 msgstr "Excluir a lista {}? Os sons continuam no MixCue."
+
+msgid "Playback mode. Click to change."
+msgstr "Modo de reprodução. Clique para trocar."
