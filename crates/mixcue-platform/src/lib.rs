@@ -16,7 +16,12 @@ pub enum VirtualMic {
     /// name prefix MixCue writes to (None: the default output, already routed by the platform).
     /// `exclude_inputs` must never be captured as the real mic, or the signal would loop.
     /// `moved_output`: the system output was the virtual cable and was moved to this real device.
-    Ready { source: String, output: Option<String>, exclude_inputs: Vec<String>, moved_output: Option<String> },
+    Ready {
+        source: String,
+        output: Option<String>,
+        exclude_inputs: Vec<String>,
+        moved_output: Option<String>,
+    },
     /// `installable`: `install_virtual_mic` can set it up for the user.
     Missing { installable: bool },
 }
@@ -65,7 +70,10 @@ pub fn virtual_mic_vendor() -> Option<Vendor> {
 /// Makes the virtual mic the system default microphone, or gives the default back.
 /// Enabling returns the previous default to remember (None if it already was the virtual mic);
 /// disabling restores `previous` if it still exists, else the first real microphone.
-pub fn set_virtual_mic_default(enable: bool, previous: Option<&str>) -> Result<Option<String>, String> {
+pub fn set_virtual_mic_default(
+    enable: bool,
+    previous: Option<&str>,
+) -> Result<Option<String>, String> {
     imp::set_virtual_mic_default(enable, previous)
 }
 
@@ -76,4 +84,14 @@ pub fn release_virtual_mic() {
 /// System UI language as a locale string, e.g. "pt-BR" or "en_US.UTF-8".
 pub fn system_language() -> String {
     imp::system_language()
+}
+
+/// Real microphones, leaving out any whose name starts with one of `exclude`.
+pub fn microphone_names(exclude: &[String]) -> Vec<String> {
+    let mut v: Vec<String> = devices::input_names()
+        .into_iter()
+        .filter(|n| !exclude.iter().any(|e| n.starts_with(e.as_str())))
+        .collect();
+    v.dedup();
+    v
 }

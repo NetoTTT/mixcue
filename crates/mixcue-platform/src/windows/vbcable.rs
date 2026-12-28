@@ -10,8 +10,13 @@ use std::path::{Path, PathBuf};
 
 #[allow(dead_code)]
 enum Source {
-    Download { url: &'static str, sha256: &'static str },
-    Bundled { dir: &'static str },
+    Download {
+        url: &'static str,
+        sha256: &'static str,
+    },
+    Bundled {
+        dir: &'static str,
+    },
 }
 
 const SOURCE: Source = Source::Download {
@@ -21,7 +26,10 @@ const SOURCE: Source = Source::Download {
 
 const SETUP_ARGS: &str = "-i -h";
 
-pub const VENDOR: crate::Vendor = crate::Vendor { name: "VB-Audio Virtual Cable", url: "https://vb-audio.com/Cable/" };
+pub const VENDOR: crate::Vendor = crate::Vendor {
+    name: "VB-Audio Virtual Cable",
+    url: "https://vb-audio.com/Cable/",
+};
 
 pub fn install(progress: &dyn Fn(InstallStep)) -> Result<(), InstallError> {
     let dir = match SOURCE {
@@ -32,7 +40,11 @@ pub fn install(progress: &dyn Fn(InstallStep)) -> Result<(), InstallError> {
         }
         Source::Bundled { dir } => bundled_dir(dir),
     };
-    let setup = dir.join(if cfg!(target_arch = "x86") { "VBCABLE_Setup.exe" } else { "VBCABLE_Setup_x64.exe" });
+    let setup = dir.join(if cfg!(target_arch = "x86") {
+        "VBCABLE_Setup.exe"
+    } else {
+        "VBCABLE_Setup_x64.exe"
+    });
     progress(InstallStep::WaitingForUser);
     let result = elevate::run_and_wait(&setup, SETUP_ARGS, &dir);
     if matches!(SOURCE, Source::Download { .. }) {
@@ -43,10 +55,17 @@ pub fn install(progress: &dyn Fn(InstallStep)) -> Result<(), InstallError> {
 
 fn bundled_dir(dir: &str) -> PathBuf {
     let exe = std::env::current_exe().unwrap_or_default();
-    exe.parent().map(|p| p.join(dir)).unwrap_or_else(|| PathBuf::from(dir))
+    exe.parent()
+        .map(|p| p.join(dir))
+        .unwrap_or_else(|| PathBuf::from(dir))
 }
 
-fn fetch(url: &str, sha256: &str, dir: &Path, progress: &dyn Fn(InstallStep)) -> Result<(), InstallError> {
+fn fetch(
+    url: &str,
+    sha256: &str,
+    dir: &Path,
+    progress: &dyn Fn(InstallStep),
+) -> Result<(), InstallError> {
     progress(InstallStep::Downloading);
     let mut bytes = Vec::with_capacity(2 << 20);
     ureq::get(url)
@@ -58,7 +77,10 @@ fn fetch(url: &str, sha256: &str, dir: &Path, progress: &dyn Fn(InstallStep)) ->
         .map_err(|e| InstallError::Download(e.to_string()))?;
 
     progress(InstallStep::Verifying);
-    let hash: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+    let hash: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     if hash != sha256 {
         return Err(InstallError::ChecksumMismatch);
     }

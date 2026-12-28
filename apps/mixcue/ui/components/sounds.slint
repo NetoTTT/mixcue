@@ -1,0 +1,133 @@
+import { Theme, SoundItem, TriggerMode } from "../theme.slint";
+import { Keycap, ModeChip, Slider, Button } from "controls.slint";
+
+export component SoundRow inherits Rectangle {
+    in property <SoundItem> sound;
+    callback play(int);
+    callback stop(int);
+    callback set-hotkey(int);
+    callback set-volume(int, float);
+    callback set-mode(int, TriggerMode);
+    height: 52px;
+    background: root.sound.playing ? Theme.play-soft : touch.has-hover ? Theme.hover : transparent;
+    touch := TouchArea {}
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.line;
+    }
+    if root.sound.playing: Rectangle {
+        x: 0;
+        y: parent.height - 3px;
+        height: 3px;
+        width: parent.width * root.sound.progress;
+        background: Theme.signal-dark;
+    }
+    HorizontalLayout {
+        padding-left: Theme.s4;
+        padding-right: Theme.s4;
+        spacing: Theme.s3;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: Theme.r-md;
+                background: root.sound.playing ? Theme.signal : play.has-hover ? Theme.panel : Theme.paper-deep;
+                play := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if root.sound.playing { root.stop(root.sound.id); } else { root.play(root.sound.id); }
+                    }
+                }
+                Text {
+                    text: root.sound.playing ? "■" : "▶";
+                    color: root.sound.playing ? Theme.signal-ink : Theme.ink;
+                    font-size: Theme.type-caption;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        Text {
+            text: root.sound.name;
+            color: Theme.ink;
+            font-size: Theme.type-label;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            Keycap {
+                text: root.sound.hotkey;
+                clicked => { root.set-hotkey(root.sound.id); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            ModeChip {
+                mode: root.sound.mode;
+                clicked => {
+                    root.set-mode(root.sound.id, root.sound.mode == TriggerMode.hold ? TriggerMode.toggle
+                        : root.sound.mode == TriggerMode.toggle ? TriggerMode.oneshot : TriggerMode.hold);
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Slider {
+                width: 96px;
+                value: root.sound.volume;
+                changed(v) => { root.set-volume(root.sound.id, v); }
+            }
+        }
+    }
+}
+
+export component EmptyState inherits Rectangle {
+    callback add-files;
+    VerticalLayout {
+        alignment: center;
+        spacing: Theme.s3;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 320px;
+                height: 150px;
+                border-radius: Theme.r-lg;
+                border-width: 1px;
+                border-color: Theme.line-strong;
+                background: Theme.panel;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: Theme.s3;
+                    padding: Theme.s4;
+                    Text {
+                        text: @tr("No sounds yet");
+                        color: Theme.ink;
+                        font-size: Theme.type-title;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: @tr("Drop audio files here or add them from your computer.");
+                        color: Theme.muted;
+                        font-size: Theme.type-body;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        Button {
+                            text: @tr("Add sounds");
+                            primary: true;
+                            clicked => { root.add-files(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

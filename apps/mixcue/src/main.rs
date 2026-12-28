@@ -5,36 +5,97 @@ mod i18n;
 slint::include_modules!();
 
 use i18n::tr;
-use mixcue_core::engine::{self, Engine};
+use mixcue_core::engine::{self, Command, Engine};
 use mixcue_core::Settings;
 use mixcue_platform::{InstallError, InstallStep, VirtualMic};
+use slint::{Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
 
 thread_local! {
     static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
+    static MIC: RefCell<Option<VirtualMic>> = const { RefCell::new(None) };
     static SETTINGS: RefCell<Settings> = RefCell::new(Settings::load());
 }
 
-fn start_engine(ui: &AppWindow, mic: &VirtualMic) {
-    let VirtualMic::Ready { output, exclude_inputs, .. } = mic else { return };
+fn save_settings(f: impl FnOnce(&mut Settings)) {
+    SETTINGS.with(|s| {
+        let mut s = s.borrow_mut();
+        f(&mut s);
+        let _ = s.save();
+    });
+}
+
+fn fill_mics(ui: &AppWindow, exclude: &[String]) {
+    let names = mixcue_platform::microphone_names(exclude);
+    let chosen = SETTINGS.with(|s| s.borrow().microphone.clone());
+    let index = chosen
+        .and_then(|c| names.iter().position(|n| *n == c))
+        .map_or(-1, |i| i as i32);
+    let model: Vec<SharedString> = names.into_iter().map(Into::into).collect();
+    ui.set_mics(ModelRc::new(VecModel::from(model)));
+    ui.set_mic_index(index);
+}
+
+fn start_engine(ui: &AppWindow, mic: &VirtualMic, level: &engine::Level) {
+    let VirtualMic::Ready {
+        output,
+        exclude_inputs,
+        ..
+    } = mic
+    else {
+        return;
+    };
+    ENGINE.with(|s| s.borrow_mut().take());
     let exclude: Vec<&str> = exclude_inputs.iter().map(String::as_str).collect();
-    match engine::start(output.as_deref(), &exclude) {
+    let (input, mic_volume) = SETTINGS.with(|s| {
+        let s = s.borrow();
+        (s.microphone.clone(), s.mic_volume)
+    });
+    let opts = engine::Options {
+        output: output.as_deref(),
+        input: input.as_deref(),
+        exclude_inputs: &exclude,
+        mic_volume,
+        level: level.clone(),
+    };
+    match engine::start(opts) {
         Ok(e) => {
-            ui.set_status(i18n::trf("Your microphone ({}) is being sent through MixCue.", &[&e.input_name]).into());
+            ui.set_status(
+                i18n::trf(
+                    "Your microphone ({}) is being sent through MixCue.",
+                    &[&e.input_name],
+                )
+                .into(),
+            );
             ENGINE.with(|s| *s.borrow_mut() = Some(e));
         }
         Err(e) => ui.set_status(i18n::trf("Audio could not start: {}", &[&e.to_string()]).into()),
     }
 }
 
-fn show_mic(ui: &AppWindow, mic: &VirtualMic) {
+fn show_mic(ui: &AppWindow, mic: &VirtualMic, level: &engine::Level) {
+    MIC.with(|m| *m.borrow_mut() = Some(mic.clone()));
     match mic {
-        VirtualMic::Ready { source, moved_output, .. } => {
+        VirtualMic::Ready {
+            source,
+            moved_output,
+            exclude_inputs,
+            ..
+        } => {
             ui.set_mic_state(MicState::Ready);
             ui.set_mic_name(source.into());
-            start_engine(ui, mic);
+            fill_mics(ui, exclude_inputs);
+            start_engine(ui, mic, level);
             if let Some(name) = moved_output {
-                ui.set_notice(i18n::trf("Your sound output was set to the virtual cable; it was moved back to {}.", &[name]).into());
+                ui.set_notice(
+                    i18n::trf(
+                        "Your sound output was set to the virtual cable; it was moved back to {}.",
+                        &[name],
+                    )
+                    .into(),
+                );
             }
             let enabled = SETTINGS.with(|s| s.borrow().default_mic);
             ui.set_default_mic(enabled);
@@ -90,7 +151,7 @@ fn error_text(e: &InstallError) -> String {
     }
 }
 
-fn install(ui: &AppWindow) {
+fn install(ui: &AppWindow, level: engine::Level) {
     ui.set_mic_state(MicState::Installing);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
@@ -105,7 +166,7 @@ fn install(ui: &AppWindow) {
         };
         let result = mixcue_platform::install_virtual_mic(&progress);
         let _ = weak.upgrade_in_event_loop(move |ui| match result {
-            Ok(mic) => show_mic(&ui, &mic),
+            Ok(mic) => show_mic(&ui, &mic, &level),
             Err(e) => {
                 ui.set_status(error_text(&e).into());
                 ui.set_mic_state(MicState::Missing);
@@ -126,18 +187,137 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     i18n::apply(i18n::resolve("auto", &mixcue_platform::system_language()));
 
+    let level = engine::Level::default();
     let vendor = mixcue_platform::virtual_mic_vendor();
     if let Some(v) = vendor {
         ui.set_vendor_name(v.name.into());
     }
-    show_mic(&ui, &mixcue_platform::ensure_virtual_mic());
+    SETTINGS.with(|s| {
+        let s = s.borrow();
+        ui.set_mic_volume(s.mic_volume);
+        ui.set_hear_myself(s.hear_myself);
+    });
+    show_mic(&ui, &mixcue_platform::ensure_virtual_mic(), &level);
 
     let weak = ui.as_weak();
+    let l = level.clone();
     ui.on_install_mic(move || {
         if let Some(ui) = weak.upgrade() {
-            install(&ui);
+            install(&ui, l.clone());
         }
     });
+    let weak = ui.as_weak();
+    let l = level.clone();
+    ui.on_mic_selected(move |i| {
+        let Some(ui) = weak.upgrade() else { return };
+        let Some(name) = ui.get_mics().row_data(i as usize) else {
+            return;
+        };
+        save_settings(|s| s.microphone = Some(name.to_string()));
+        ui.set_mic_index(i);
+        if let Some(mic) = MIC.with(|m| m.borrow().clone()) {
+            start_engine(&ui, &mic, &l);
+        }
+    });
+    ui.on_mic_volume_changed(|v| {
+        ENGINE.with(|e| {
+            if let Some(e) = e.borrow_mut().as_mut() {
+                e.send(Command::MicVolume(v));
+            }
+        });
+        SETTINGS.with(|s| s.borrow_mut().mic_volume = v);
+    });
+    ui.on_hear_myself_toggled(|on| save_settings(|s| s.hear_myself = on));
+
+    let sounds = Rc::new(VecModel::<SoundItem>::default());
+    ui.set_sounds(ModelRc::from(sounds.clone()));
+    let next_id = Rc::new(std::cell::Cell::new(0));
+    let weak = ui.as_weak();
+    let model = sounds.clone();
+    ui.on_add_files(move || {
+        let Some(files) = rfd::FileDialog::new()
+            .add_filter(tr("Audio"), &["wav", "mp3", "ogg", "flac"])
+            .pick_files()
+        else {
+            return;
+        };
+        for f in files {
+            let name = f
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let id = next_id.get();
+            next_id.set(id + 1);
+            model.push(SoundItem {
+                id,
+                name: name.into(),
+                hotkey: "".into(),
+                mode: TriggerMode::Oneshot,
+                volume: 0.8,
+                playing: false,
+                progress: 0.0,
+            });
+        }
+        if let Some(ui) = weak.upgrade() {
+            ui.set_total_sounds(model.row_count() as i32);
+        }
+    });
+    let update = |model: &Rc<VecModel<SoundItem>>, id: i32, f: &dyn Fn(&mut SoundItem)| {
+        if let Some(i) = model.iter().position(|s| s.id == id) {
+            let mut s = model.row_data(i).unwrap();
+            f(&mut s);
+            model.set_row_data(i, s);
+        }
+    };
+    let model = sounds.clone();
+    ui.on_play(move |id| update(&model, id, &|s| s.playing = true));
+    let model = sounds.clone();
+    ui.on_stop(move |id| update(&model, id, &|s| s.playing = false));
+    let model = sounds.clone();
+    ui.on_stop_all(move || {
+        for i in 0..model.row_count() {
+            let mut s = model.row_data(i).unwrap();
+            if s.playing {
+                s.playing = false;
+                model.set_row_data(i, s);
+            }
+        }
+    });
+    let model = sounds.clone();
+    ui.on_set_volume(move |id, v| update(&model, id, &|s| s.volume = v));
+    let model = sounds.clone();
+    ui.on_set_mode(move |id, m| update(&model, id, &|s| s.mode = m));
+    ui.on_set_hotkey(|id| eprintln!("set-hotkey {id}: not implemented"));
+    ui.on_new_list(|| eprintln!("new-list: not implemented"));
+    let weak = ui.as_weak();
+    ui.on_select_list(move |id| {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_selected_list(id);
+        }
+    });
+
+    let meter = slint::Timer::default();
+    let weak = ui.as_weak();
+    meter.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(50),
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if !ui.window().is_visible() || ui.window().is_minimized() {
+                return;
+            }
+            let peak = level.get().min(1.0);
+            let shown = ui.get_mic_level();
+            let next = if peak >= shown {
+                peak
+            } else {
+                (shown - 0.06).max(peak)
+            };
+            if (next - shown).abs() > 0.01 {
+                ui.set_mic_level(next);
+            }
+        },
+    );
     let weak = ui.as_weak();
     ui.on_default_mic_toggled(move |on| {
         if let Some(ui) = weak.upgrade() {
@@ -151,6 +331,9 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     ui.run()?;
+    SETTINGS.with(|s| {
+        let _ = s.borrow().save();
+    });
     ENGINE.with(|s| s.borrow_mut().take());
     mixcue_platform::release_virtual_mic();
     Ok(())

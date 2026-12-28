@@ -14,12 +14,19 @@ pub struct Mixer {
 
 impl Mixer {
     pub fn with_capacity(n: usize) -> Self {
-        Self { voices: Vec::with_capacity(n) }
+        Self {
+            voices: Vec::with_capacity(n),
+        }
     }
 
     pub fn play(&mut self, id: usize, samples: Arc<[f32]>, volume: f32) {
         self.stop(id);
-        self.voices.push(Voice { id, samples, pos: 0, volume });
+        self.voices.push(Voice {
+            id,
+            samples,
+            pos: 0,
+            volume,
+        });
     }
 
     pub fn stop(&mut self, id: usize) {

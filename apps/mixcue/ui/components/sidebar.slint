@@ -1,0 +1,93 @@
+import { Theme, SoundList } from "../theme.slint";
+
+component ListRow inherits Rectangle {
+    in property <string> name;
+    in property <int> count;
+    in property <bool> selected;
+    callback clicked;
+    height: 30px;
+    border-radius: Theme.r-md;
+    background: root.selected ? Theme.panel : touch.has-hover ? Theme.hover : transparent;
+    border-width: root.selected ? 1px : 0px;
+    border-color: Theme.line;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        Text {
+            text: root.name;
+            color: Theme.ink;
+            font-size: Theme.type-body;
+            font-weight: root.selected ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: root.count;
+            color: Theme.faint;
+            font-family: Theme.mono;
+            font-size: Theme.type-caption;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    in property <[SoundList]> lists;
+    in property <int> total;
+    in property <int> selected-list: -1;
+    callback select-list(int);
+    callback new-list();
+    width: 196px;
+    background: Theme.sidebar;
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: Theme.line;
+    }
+    VerticalLayout {
+        padding: Theme.s3;
+        spacing: 2px;
+        Text {
+            text: @tr("LISTS");
+            color: Theme.faint;
+            font-family: Theme.mono;
+            font-size: Theme.type-caption;
+            height: 22px;
+        }
+        ListRow {
+            name: @tr("All sounds");
+            count: root.total;
+            selected: root.selected-list < 0;
+            clicked => { root.select-list(-1); }
+        }
+        for list in root.lists: ListRow {
+            name: list.name;
+            count: list.count;
+            selected: root.selected-list == list.id;
+            clicked => { root.select-list(list.id); }
+        }
+        Rectangle {
+            height: 30px;
+            border-radius: Theme.r-md;
+            background: add.has-hover ? Theme.hover : transparent;
+            add := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.new-list(); }
+            }
+            Text {
+                x: 10px;
+                text: @tr("+ New list");
+                color: Theme.muted;
+                font-size: Theme.type-body;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}

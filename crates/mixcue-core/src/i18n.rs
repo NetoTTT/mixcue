@@ -25,7 +25,10 @@ pub fn resolve(setting: &str, system: &str) -> &'static str {
 }
 
 pub fn set(code: &str) {
-    CUR.store(LANGS.iter().position(|l| *l == code).unwrap_or(0), Ordering::Relaxed);
+    CUR.store(
+        LANGS.iter().position(|l| *l == code).unwrap_or(0),
+        Ordering::Relaxed,
+    );
 }
 
 pub fn current() -> &'static str {
@@ -37,8 +40,15 @@ pub fn tr(src: &str) -> String {
     if i == 0 {
         return src.to_string();
     }
-    let cats = CATALOGS.get_or_init(|| PO.get().map(|v| v.iter().map(|p| parse(p)).collect()).unwrap_or_default());
-    cats.get(i - 1).and_then(|c| c.get(src)).cloned().unwrap_or_else(|| src.to_string())
+    let cats = CATALOGS.get_or_init(|| {
+        PO.get()
+            .map(|v| v.iter().map(|p| parse(p)).collect())
+            .unwrap_or_default()
+    });
+    cats.get(i - 1)
+        .and_then(|c| c.get(src))
+        .cloned()
+        .unwrap_or_else(|| src.to_string())
 }
 
 /// `tr`, then each `{}` replaced by the next argument.
@@ -72,7 +82,11 @@ fn parse(po: &str) -> HashMap<String, String> {
             st = unquote(r);
             in_str = true;
         } else if l.starts_with('"') {
-            if in_str { st += &unquote(l) } else { id += &unquote(l) }
+            if in_str {
+                st += &unquote(l)
+            } else {
+                id += &unquote(l)
+            }
         }
     }
     flush(&mut id, &mut st);
@@ -81,7 +95,10 @@ fn parse(po: &str) -> HashMap<String, String> {
 
 fn unquote(s: &str) -> String {
     let s = s.trim();
-    let s = s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(s);
+    let s = s
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(s);
     let mut out = String::with_capacity(s.len());
     let mut it = s.chars();
     while let Some(c) = it.next() {
@@ -108,7 +125,10 @@ mod tests {
         let po = "msgid \"\"\nmsgstr \"header\"\n\nmsgid \"Hello\"\nmsgstr \"\"\n\"Ola\"\n\nmsgid \"Line\\nbreak\"\nmsgstr \"Quebra\\nde linha\"\n";
         let m = parse(po);
         assert_eq!(m.get("Hello").map(String::as_str), Some("Ola"));
-        assert_eq!(m.get("Line\nbreak").map(String::as_str), Some("Quebra\nde linha"));
+        assert_eq!(
+            m.get("Line\nbreak").map(String::as_str),
+            Some("Quebra\nde linha")
+        );
         assert!(!m.contains_key(""));
     }
 

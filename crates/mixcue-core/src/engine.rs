@@ -3,10 +3,15 @@
 
 use crate::mixer::Mixer;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 pub enum Command {
-    Play { id: usize, samples: Arc<[f32]>, volume: f32 },
+    Play {
+        id: usize,
+        samples: Arc<[f32]>,
+        volume: f32,
+    },
     Stop(usize),
     MicVolume(f32),
 }
@@ -43,31 +48,80 @@ impl Engine {
 }
 
 fn name(d: &cpal::Device) -> String {
-    d.description().map(|x| x.name().to_string()).unwrap_or_default()
+    d.description()
+        .map(|x| x.name().to_string())
+        .unwrap_or_default()
 }
 
-/// Default mic unless it is one of `exclude` (the virtual mic itself would loop), then the first other mic.
-fn pick_input(host: &cpal::Host, exclude: &[&str]) -> Option<cpal::Device> {
+/// `preferred` mic by name if present, else the default mic unless it is one of `exclude`
+/// (the virtual mic itself would loop), then the first other mic.
+fn pick_input(
+    host: &cpal::Host,
+    preferred: Option<&str>,
+    exclude: &[&str],
+) -> Option<cpal::Device> {
     let ok = |d: &cpal::Device| {
         let n = name(d);
         !exclude.iter().any(|e| n.starts_with(e))
     };
+    if let Some(p) = preferred {
+        if let Some(d) = host
+            .input_devices()
+            .ok()
+            .and_then(|mut it| it.find(|d| ok(d) && name(d) == p))
+        {
+            return Some(d);
+        }
+    }
     host.default_input_device()
         .filter(ok)
         .or_else(|| host.input_devices().ok()?.find(ok))
 }
 
 fn find_output(host: &cpal::Host, prefix: &str) -> Option<cpal::Device> {
-    host.output_devices().ok()?.find(|d| name(d).starts_with(prefix))
+    host.output_devices()
+        .ok()?
+        .find(|d| name(d).starts_with(prefix))
 }
 
-/// `output`: name prefix of the sink, or None for the default output.
-pub fn start(output: Option<&str>, exclude_inputs: &[&str]) -> Result<Engine, EngineError> {
+/// Peak level shared with the UI as f32 bits; the input callback writes it without allocating.
+#[derive(Clone, Default)]
+pub struct Level(Arc<AtomicU32>);
+
+impl Level {
+    pub fn get(&self) -> f32 {
+        f32::from_bits(self.0.load(Ordering::Relaxed))
+    }
+
+    fn set(&self, v: f32) {
+        self.0.store(v.to_bits(), Ordering::Relaxed);
+    }
+}
+
+pub struct Options<'a> {
+    /// Name prefix of the sink, or None for the default output.
+    pub output: Option<&'a str>,
+    pub input: Option<&'a str>,
+    pub exclude_inputs: &'a [&'a str],
+    pub mic_volume: f32,
+    pub level: Level,
+}
+
+pub fn start(opts: Options) -> Result<Engine, EngineError> {
+    let Options {
+        output,
+        input,
+        exclude_inputs,
+        mic_volume,
+        level,
+    } = opts;
     let host = cpal::default_host();
-    let input = pick_input(&host, exclude_inputs).ok_or(EngineError::NoInput)?;
+    let input = pick_input(&host, input, exclude_inputs).ok_or(EngineError::NoInput)?;
     let out = match output {
         Some(p) => find_output(&host, p).ok_or_else(|| EngineError::NoOutput(p.into()))?,
-        None => host.default_output_device().ok_or_else(|| EngineError::NoOutput("default".into()))?,
+        None => host
+            .default_output_device()
+            .ok_or_else(|| EngineError::NoOutput("default".into()))?,
     };
     let err = |e: cpal::Error| EngineError::Stream(e.to_string());
 
@@ -83,9 +137,13 @@ pub fn start(output: Option<&str>, exclude_inputs: &[&str]) -> Result<Engine, En
         .build_input_stream::<f32, _, _>(
             in_cfg,
             move |data, _| {
+                let mut peak = 0.0f32;
                 for frame in data.chunks_exact(in_ch) {
-                    let _ = mic_tx.push(frame.iter().sum::<f32>() / in_ch as f32);
+                    let s = frame.iter().sum::<f32>() / in_ch as f32;
+                    peak = peak.max(s.abs());
+                    let _ = mic_tx.push(s);
                 }
+                level.set(peak);
             },
             |e| eprintln!("input stream: {e}"),
             None,
@@ -96,7 +154,8 @@ pub fn start(output: Option<&str>, exclude_inputs: &[&str]) -> Result<Engine, En
     let step = in_rate as f64 / out_rate as f64;
     let mut mixer = Mixer::with_capacity(32);
     let mut mono = Vec::<f32>::with_capacity(8192);
-    let (mut mic_volume, mut pos, mut prev, mut next, mut primed) = (1.0f32, 0.0f64, 0.0f32, 0.0f32, false);
+    let (mut mic_volume, mut pos, mut prev, mut next, mut primed) =
+        (mic_volume, 0.0f64, 0.0f32, 0.0f32, false);
 
     let output_stream = out
         .build_output_stream::<f32, _, _>(
@@ -104,7 +163,11 @@ pub fn start(output: Option<&str>, exclude_inputs: &[&str]) -> Result<Engine, En
             move |data: &mut [f32], _| {
                 while let Ok(cmd) = cmd_rx.pop() {
                     match cmd {
-                        Command::Play { id, samples, volume } => mixer.play(id, samples, volume),
+                        Command::Play {
+                            id,
+                            samples,
+                            volume,
+                        } => mixer.play(id, samples, volume),
                         Command::Stop(id) => mixer.stop(id),
                         Command::MicVolume(v) => mic_volume = v,
                     }
@@ -146,7 +209,17 @@ pub fn start(output: Option<&str>, exclude_inputs: &[&str]) -> Result<Engine, En
         )
         .map_err(err)?;
 
-    input_stream.play().map_err(|e| EngineError::Stream(e.to_string()))?;
-    output_stream.play().map_err(|e| EngineError::Stream(e.to_string()))?;
-    Ok(Engine { input_name: name(&input), _input: input_stream, _output: output_stream, commands: cmd_tx, output_rate: out_rate })
+    input_stream
+        .play()
+        .map_err(|e| EngineError::Stream(e.to_string()))?;
+    output_stream
+        .play()
+        .map_err(|e| EngineError::Stream(e.to_string()))?;
+    Ok(Engine {
+        input_name: name(&input),
+        _input: input_stream,
+        _output: output_stream,
+        commands: cmd_tx,
+        output_rate: out_rate,
+    })
 }

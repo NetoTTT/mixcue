@@ -1,0 +1,62 @@
+export global Theme {
+    out property <color> window: #f5f3ec;
+    out property <color> paper-deep: #e9e6dc;
+    out property <color> panel: #fbfaf6;
+    out property <color> sidebar: #eceae2;
+    out property <color> ink: #20231f;
+    out property <color> dock: #20231f;
+    out property <color> muted: #6f746b;
+    out property <color> faint: #747970;
+    out property <color> line: #d9d9cf;
+    out property <color> line-strong: #c3c6b9;
+    out property <color> key: #fffef9;
+    out property <color> hover: #f0efe8;
+    out property <color> play-soft: #edf6d9;
+    out property <color> signal: #c7f36b;
+    out property <color> signal-dark: #8eaf43;
+    out property <color> signal-ink: #25310d;
+    out property <color> coral: #f36b4b;
+    out property <color> amber-soft: #f5e8b9;
+    out property <color> error-soft: #f8ded4;
+    out property <color> on-dock: #f4f5eb;
+    out property <color> on-dock-muted: #9aa192;
+    out property <color> dock-line: #3a3f37;
+
+    out property <length> s1: 4px;
+    out property <length> s2: 8px;
+    out property <length> s3: 12px;
+    out property <length> s4: 16px;
+    out property <length> s5: 20px;
+    out property <length> s6: 24px;
+    out property <length> r-sm: 5px;
+    out property <length> r-md: 7px;
+    out property <length> r-lg: 12px;
+
+    out property <string> font: "Inter";
+    out property <string> mono: "IBM Plex Mono";
+    out property <length> type-caption: 11px;
+    out property <length> type-body: 13px;
+    out property <length> type-label: 14px;
+    out property <length> type-title: 18px;
+    out property <length> type-display: 22px;
+    out property <duration> fast: 120ms;
+}
+
+export enum MicState { ready, missing, installing, unsupported }
+export enum TriggerMode { hold, toggle, oneshot }
+
+export struct SoundItem {
+    id: int,
+    name: string,
+    hotkey: string,
+    mode: TriggerMode,
+    volume: float,
+    playing: bool,
+    progress: float,
+}
+
+export struct SoundList {
+    id: int,
+    name: string,
+    count: int,
+}

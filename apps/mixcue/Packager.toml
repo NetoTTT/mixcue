@@ -8,6 +8,7 @@ homepage = "https://github.com/NetoTTT/mixcue"
 out-dir = "../../target/packages"
 binaries-dir = "../../target/release"
 category = "AudioVideo"
+icons = ["assets/mixcue.ico", "assets/mixcue-256.png"]
 
 [[binaries]]
 path = "mixcue"

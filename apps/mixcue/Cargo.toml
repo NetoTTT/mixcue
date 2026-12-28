@@ -9,7 +9,11 @@ repository.workspace = true
 [dependencies]
 mixcue-core = { path = "../../crates/mixcue-core" }
 mixcue-platform = { path = "../../crates/mixcue-platform" }
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software"] }
 
 [build-dependencies]
 slint-build = "1.19"
+
+[target."cfg(windows)".build-dependencies]
+winresource = "0.1.34"

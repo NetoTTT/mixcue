@@ -1,83 +1,208 @@
-import { Button, Switch } from "std-widgets.slint";
+import "fonts/Inter.ttf";
+import "fonts/IBMPlexMono-Regular.ttf";
+import "fonts/IBMPlexMono-Medium.ttf";
+import { Theme, MicState, TriggerMode, SoundItem, SoundList } from "theme.slint";
+import { Button } from "components/controls.slint";
+import { Banner } from "components/banner.slint";
+import { Sidebar } from "components/sidebar.slint";
+import { SoundRow, EmptyState } from "components/sounds.slint";
+import { Dock } from "components/dock.slint";
 
-export enum MicState { ready, missing, installing, unsupported }
-
-component Card inherits Rectangle {
-    background: #1e2026;
-    border-radius: 10px;
-    border-width: 1px;
-    border-color: #2a2d35;
-}
+export { MicState, TriggerMode, SoundItem, SoundList }
 
 export component AppWindow inherits Window {
     title: "MixCue";
-    preferred-width: 720px;
-    preferred-height: 460px;
-    background: #15161a;
-    default-font-size: 14px;
+    icon: @image-url("assets/logo-tile-ink.svg");
+    preferred-width: 940px;
+    preferred-height: 580px;
+    min-width: 720px;
+    min-height: 500px;
+    background: Theme.window;
+    default-font-family: Theme.font;
+    default-font-size: Theme.type-body;
 
     in property <MicState> mic-state;
     in property <string> mic-name;
     in property <string> status;
     in property <string> vendor-name;
-    in property <string> notice;
+    in-out property <string> notice;
     in-out property <bool> default-mic;
+
+    in property <[SoundItem]> sounds;
+    in property <[SoundList]> lists;
+    in property <int> total-sounds;
+    in property <int> selected-list: -1;
+
+    in property <[string]> mics;
+    in property <int> mic-index: -1;
+    in-out property <float> mic-volume: 1;
+    in property <float> mic-level;
+    in-out property <bool> hear-myself;
+
     callback default-mic-toggled(bool);
     callback install-mic();
     callback open-vendor();
+    callback play(int);
+    callback stop(int);
+    callback stop-all();
+    callback add-files();
+    callback set-hotkey(int);
+    callback set-volume(int, float);
+    callback set-mode(int, TriggerMode);
+    callback new-list();
+    callback select-list(int);
+    callback mic-selected(int);
+    callback mic-volume-changed(float);
+    callback hear-myself-toggled(bool);
 
     VerticalLayout {
-        padding: 24px;
-        spacing: 16px;
-        alignment: start;
-
-        Text { text: "MixCue"; font-size: 28px; font-weight: 700; color: #f2f2f5; }
-
-        Card {
-            VerticalLayout {
-                padding: 18px;
-                spacing: 10px;
-
-                if root.mic-state == MicState.ready: Text {
-                    text: @tr("Virtual microphone ready. In Discord or your game, choose \"{}\" as the microphone.", root.mic-name);
-                    color: #b9e4c2;
-                    wrap: word-wrap;
+        Rectangle {
+            height: 52px;
+            background: Theme.ink;
+            HorizontalLayout {
+                padding-left: Theme.s4;
+                padding-right: Theme.s4;
+                spacing: Theme.s3;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("assets/logo-color-ink.svg");
+                        width: 28px;
+                        height: 28px;
+                    }
                 }
-                if root.mic-state == MicState.ready: Switch {
-                    text: @tr("Use MixCue as the default microphone");
-                    checked <=> root.default-mic;
-                    toggled => { root.default-mic-toggled(self.checked); }
+                Text {
+                    text: "MixCue";
+                    color: Theme.on-dock;
+                    font-size: Theme.type-title;
+                    font-weight: 700;
+                    vertical-alignment: center;
                 }
-                if root.mic-state == MicState.unsupported: Text {
-                    text: @tr("Could not create the virtual microphone on this system.");
-                    color: #f0b4b4;
-                    wrap: word-wrap;
-                }
-                if root.mic-state == MicState.missing || root.mic-state == MicState.installing: VerticalLayout {
-                    spacing: 10px;
+                Rectangle { horizontal-stretch: 1; }
+                if root.mic-state == MicState.ready: HorizontalLayout {
+                    spacing: Theme.s2;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 4px;
+                            background: Theme.signal;
+                        }
+                    }
                     Text {
-                        text: @tr("MixCue needs a virtual microphone. It uses {}, free software by VB-Audio, downloaded from their official site.", root.vendor-name);
-                        color: #d6d8de;
-                        wrap: word-wrap;
+                        text: root.mic-name;
+                        color: Theme.on-dock-muted;
+                        font-family: Theme.mono;
+                        font-size: Theme.type-caption;
+                        vertical-alignment: center;
                     }
-                    HorizontalLayout {
-                        spacing: 10px;
-                        alignment: start;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            Sidebar {
+                lists: root.lists;
+                total: root.total-sounds;
+                selected-list: root.selected-list;
+                select-list(id) => { root.select-list(id); }
+                new-list => { root.new-list(); }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                padding: Theme.s4;
+                spacing: Theme.s3;
+
+                if root.mic-state == MicState.missing: Banner {
+                    text: @tr("MixCue needs a virtual microphone. It uses {}, free software by VB-Audio, downloaded from their official site.", root.vendor-name);
+                    action: @tr("Install");
+                    secondary: @tr("About VB-Cable");
+                    action-clicked => { root.install-mic(); }
+                    secondary-clicked => { root.open-vendor(); }
+                }
+                if root.mic-state == MicState.installing: Banner {
+                    text: root.status == "" ? @tr("Installing…") : root.status;
+                    action: @tr("Install");
+                    action-enabled: false;
+                }
+                if root.mic-state == MicState.unsupported: Banner {
+                    tone: Theme.error-soft;
+                    text: @tr("Could not create the virtual microphone on this system.");
+                }
+                if root.mic-state != MicState.installing && root.status != "": Text {
+                    text: root.status;
+                    color: Theme.muted;
+                    font-size: Theme.type-caption;
+                    wrap: word-wrap;
+                }
+                if root.notice != "": Banner {
+                    text: root.notice;
+                    dismissible: true;
+                    dismissed => { root.notice = ""; }
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.s3;
+                    Text {
+                        text: @tr("Sounds");
+                        color: Theme.ink;
+                        font-size: Theme.type-display;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    if root.sounds.length > 0: VerticalLayout {
+                        alignment: center;
                         Button {
-                            text: @tr("Install");
-                            primary: true;
-                            enabled: root.mic-state == MicState.missing;
-                            clicked => { root.install-mic(); }
-                        }
-                        Button {
-                            text: @tr("About VB-Cable");
-                            clicked => { root.open-vendor(); }
+                            text: @tr("Add sounds");
+                            clicked => { root.add-files(); }
                         }
                     }
                 }
-                if root.status != "": Text { text: root.status; color: #a0a3ad; wrap: word-wrap; }
-                if root.notice != "": Text { text: root.notice; color: #e8cf8f; wrap: word-wrap; }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.panel;
+                    border-radius: Theme.r-lg;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    clip: true;
+                    if root.sounds.length == 0: EmptyState {
+                        add-files => { root.add-files(); }
+                    }
+                    if root.sounds.length > 0: Flickable {
+                        content-height: list.preferred-height;
+                        list := VerticalLayout {
+                            alignment: start;
+                            for sound in root.sounds: SoundRow {
+                                sound: sound;
+                                play(id) => { root.play(id); }
+                                stop(id) => { root.stop(id); }
+                                set-hotkey(id) => { root.set-hotkey(id); }
+                                set-volume(id, v) => { root.set-volume(id, v); }
+                                set-mode(id, m) => { root.set-mode(id, m); }
+                            }
+                        }
+                    }
+                }
             }
+        }
+
+        Dock {
+            mics: root.mics;
+            mic-index: root.mic-index;
+            mic-volume: root.mic-volume;
+            mic-level: root.mic-level;
+            hear-myself: root.hear-myself;
+            default-mic: root.default-mic;
+            default-mic-available: root.mic-state == MicState.ready;
+            mic-selected(i) => { root.mic-selected(i); }
+            mic-volume-changed(v) => { root.mic-volume = v; root.mic-volume-changed(v); }
+            hear-myself-toggled(on) => { root.hear-myself = on; root.hear-myself-toggled(on); }
+            default-mic-toggled(on) => { root.default-mic = on; root.default-mic-toggled(on); }
+            stop-all => { root.stop-all(); }
         }
     }
 }
