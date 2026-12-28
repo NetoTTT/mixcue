@@ -1,0 +1,13 @@
+[
+  {
+    "title": "First steps",
+    "version": "Unreleased",
+    "date": "In development",
+    "changes": [
+      "Hold, toggle and one-shot sounds mixed with your real microphone",
+      "One-click virtual microphone on Windows, built in on Linux",
+      "Auto gain, limiter and Hear myself monitoring",
+      "WAV, MP3, OGG, FLAC, M4A and Opus support"
+    ]
+  }
+]
