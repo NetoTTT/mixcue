@@ -30,7 +30,10 @@ export component Dock inherits Rectangle {
                 vertical-alignment: center;
             }
             Picker {
-                width: 220px;
+                min-width: 120px;
+                preferred-width: 220px;
+                max-width: 220px;
+                horizontal-stretch: 1;
                 model: root.mics;
                 current-index: root.mic-index;
                 placeholder: @tr("Default microphone");
@@ -39,7 +42,8 @@ export component Dock inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 Slider {
-                    width: 110px;
+                    min-width: 72px;
+                    preferred-width: 110px;
                     on-dark: true;
                     value: root.mic-volume;
                     changed(v) => { root.mic-volume-changed(v); }
@@ -48,6 +52,7 @@ export component Dock inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
+                min-width: 40px;
                 Meter { level: root.mic-level; }
             }
             Button {

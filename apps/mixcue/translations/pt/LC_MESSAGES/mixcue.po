@@ -87,8 +87,8 @@ msgstr "+ Nova lista"
 msgid "No sounds yet"
 msgstr "Nenhum som ainda"
 
-msgid "Drop audio files here or add them from your computer."
-msgstr "Solte arquivos de áudio aqui ou adicione do seu computador."
+msgid "Add audio files from your computer."
+msgstr "Adicione arquivos de áudio do seu computador."
 
 msgid "Add sounds"
 msgstr "Adicionar sons"

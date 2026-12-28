@@ -47,7 +47,6 @@ fn start_engine(ui: &AppWindow, mic: &VirtualMic, level: &engine::Level) {
     else {
         return;
     };
-    ENGINE.with(|s| s.borrow_mut().take());
     let exclude: Vec<&str> = exclude_inputs.iter().map(String::as_str).collect();
     let (input, mic_volume) = SETTINGS.with(|s| {
         let s = s.borrow();
@@ -175,6 +174,26 @@ fn install(ui: &AppWindow, level: engine::Level) {
     });
 }
 
+fn add_sounds(ui: &AppWindow, names: Vec<String>) {
+    let sounds = ui.get_sounds();
+    let Some(model) = sounds.as_any().downcast_ref::<VecModel<SoundItem>>() else {
+        return;
+    };
+    let first = model.iter().map(|s| s.id + 1).max().unwrap_or(0);
+    for (id, name) in (first..).zip(names) {
+        model.push(SoundItem {
+            id,
+            name: name.into(),
+            hotkey: "".into(),
+            mode: TriggerMode::Oneshot,
+            volume: 0.8,
+            playing: false,
+            progress: 0.0,
+        });
+    }
+    ui.set_total_sounds(model.row_count() as i32);
+}
+
 fn open_url(url: &str) {
     #[cfg(windows)]
     let _ = std::process::Command::new("explorer").arg(url).spawn();
@@ -219,48 +238,44 @@ fn main() -> Result<(), slint::PlatformError> {
             start_engine(&ui, &mic, &l);
         }
     });
-    ui.on_mic_volume_changed(|v| {
+    let volume_save = Rc::new(slint::Timer::default());
+    ui.on_mic_volume_changed(move |v| {
         ENGINE.with(|e| {
             if let Some(e) = e.borrow_mut().as_mut() {
                 e.send(Command::MicVolume(v));
             }
         });
         SETTINGS.with(|s| s.borrow_mut().mic_volume = v);
+        volume_save.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_millis(500),
+            || save_settings(|_| {}),
+        );
     });
     ui.on_hear_myself_toggled(|on| save_settings(|s| s.hear_myself = on));
 
     let sounds = Rc::new(VecModel::<SoundItem>::default());
     ui.set_sounds(ModelRc::from(sounds.clone()));
-    let next_id = Rc::new(std::cell::Cell::new(0));
     let weak = ui.as_weak();
-    let model = sounds.clone();
     ui.on_add_files(move || {
-        let Some(files) = rfd::FileDialog::new()
-            .add_filter(tr("Audio"), &["wav", "mp3", "ogg", "flac"])
-            .pick_files()
-        else {
-            return;
-        };
-        for f in files {
-            let name = f
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let id = next_id.get();
-            next_id.set(id + 1);
-            model.push(SoundItem {
-                id,
-                name: name.into(),
-                hotkey: "".into(),
-                mode: TriggerMode::Oneshot,
-                volume: 0.8,
-                playing: false,
-                progress: 0.0,
-            });
-        }
-        if let Some(ui) = weak.upgrade() {
-            ui.set_total_sounds(model.row_count() as i32);
-        }
+        let weak = weak.clone();
+        std::thread::spawn(move || {
+            let Some(files) = rfd::FileDialog::new()
+                .add_filter(tr("Audio"), &["wav", "mp3", "ogg", "flac"])
+                .pick_files()
+            else {
+                return;
+            };
+            let names: Vec<String> = files
+                .iter()
+                .map(|f| {
+                    f.file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                })
+                .collect();
+            let _ = weak.upgrade_in_event_loop(move |ui| add_sounds(&ui, names));
+        });
     });
     let update = |model: &Rc<VecModel<SoundItem>>, id: i32, f: &dyn Fn(&mut SoundItem)| {
         if let Some(i) = model.iter().position(|s| s.id == id) {
@@ -296,25 +311,43 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    let meter = slint::Timer::default();
+    let fast = Rc::new(slint::Timer::default());
+    let fast_weak = Rc::downgrade(&fast);
     let weak = ui.as_weak();
-    meter.start(
+    let l = level.clone();
+    let meter_tick = move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let peak = l.get().min(1.0);
+        let shown = ui.get_mic_level();
+        let next = if peak >= shown {
+            peak
+        } else {
+            (shown - 0.06).max(peak)
+        };
+        let next = if next < 0.01 { 0.0 } else { next };
+        if next != shown {
+            ui.set_mic_level(next);
+        }
+        if next == 0.0 {
+            if let Some(t) = fast_weak.upgrade() {
+                t.stop();
+            }
+        }
+    };
+    let idle = slint::Timer::default();
+    let weak = ui.as_weak();
+    let f = fast.clone();
+    idle.start(
         slint::TimerMode::Repeated,
-        Duration::from_millis(50),
+        Duration::from_millis(250),
         move || {
             let Some(ui) = weak.upgrade() else { return };
-            if !ui.window().is_visible() || ui.window().is_minimized() {
+            if f.running() || !ui.window().is_visible() || ui.window().is_minimized() {
                 return;
             }
-            let peak = level.get().min(1.0);
-            let shown = ui.get_mic_level();
-            let next = if peak >= shown {
-                peak
-            } else {
-                (shown - 0.06).max(peak)
-            };
-            if (next - shown).abs() > 0.01 {
-                ui.set_mic_level(next);
+            if level.get() >= 0.01 {
+                let tick = meter_tick.clone();
+                f.start(slint::TimerMode::Repeated, Duration::from_millis(50), tick);
             }
         },
     );

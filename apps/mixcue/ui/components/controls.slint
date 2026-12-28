@@ -216,8 +216,9 @@ export component Picker inherits Rectangle {
     }
     popup := PopupWindow {
         x: 0;
-        y: -(root.model.length * 28px + 10px);
+        y: -(min(root.model.length, 8) * 28px + 10px);
         width: root.width;
+        height: min(root.model.length, 8) * 28px + 10px;
         Rectangle {
             background: Theme.dock;
             border-radius: Theme.r-md;
@@ -225,23 +226,29 @@ export component Picker inherits Rectangle {
             border-color: Theme.dock-line;
             drop-shadow-blur: 8px;
             drop-shadow-color: #00000040;
-            VerticalLayout {
-                padding: 4px;
-                for name[i] in root.model: Rectangle {
-                    height: 28px;
-                    border-radius: Theme.r-sm;
-                    background: item.has-hover ? #2c302a : transparent;
-                    item := TouchArea {
-                        clicked => { root.selected(i); }
-                    }
-                    Text {
-                        x: 8px;
-                        width: parent.width - 16px;
-                        text: name;
-                        color: i == root.current-index ? Theme.signal : Theme.on-dock;
-                        font-size: Theme.type-body;
-                        vertical-alignment: center;
-                        overflow: elide;
+            Flickable {
+                x: 4px;
+                y: 5px;
+                width: parent.width - 8px;
+                height: parent.height - 10px;
+                content-height: root.model.length * 28px;
+                VerticalLayout {
+                    for name[i] in root.model: Rectangle {
+                        height: 28px;
+                        border-radius: Theme.r-sm;
+                        background: item.has-hover ? #2c302a : transparent;
+                        item := TouchArea {
+                            clicked => { root.selected(i); }
+                        }
+                        Text {
+                            x: 8px;
+                            width: parent.width - 16px;
+                            text: name;
+                            color: i == root.current-index ? Theme.signal : Theme.on-dock;
+                            font-size: Theme.type-body;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
                     }
                 }
             }
