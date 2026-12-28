@@ -77,6 +77,22 @@ pub fn set_virtual_mic_default(
     imp::set_virtual_mic_default(enable, previous)
 }
 
+/// True when the virtual mic still shows the vendor's device name and a rename is possible.
+pub fn virtual_mic_renamable() -> bool {
+    imp::virtual_mic_renamable()
+}
+
+/// Blocking; asks the OS for administrator rights once. Ok(false): it ran but the name did not change.
+pub fn rename_virtual_mic() -> Result<bool, InstallError> {
+    imp::rename_virtual_mic()
+}
+
+/// Handles the hidden command line MixCue relaunches itself with to do privileged work.
+/// Returns the exit code when `args` (without the program name) was such a task.
+pub fn run_elevated_task(args: &[String]) -> Option<i32> {
+    imp::run_elevated_task(args)
+}
+
 pub fn release_virtual_mic() {
     imp::release_virtual_mic()
 }

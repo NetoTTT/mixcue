@@ -150,6 +150,8 @@ fn show_mic(ui: &AppWindow, mic: &VirtualMic, level: &Levels) {
         } => {
             ui.set_mic_state(MicState::Ready);
             ui.set_mic_name(source.into());
+            let dismissed = SETTINGS.with(|s| s.borrow().rename_mic_dismissed);
+            ui.set_rename_offer(!dismissed && mixcue_platform::virtual_mic_renamable());
             fill_mics(ui, exclude_inputs);
             start_engine(ui, mic, level);
             if let Some(name) = moved_output {
@@ -234,6 +236,28 @@ fn install(ui: &AppWindow, level: Levels) {
             Err(e) => {
                 ui.set_status(error_text(&e).into());
                 ui.set_mic_state(MicState::Missing);
+            }
+        });
+    });
+}
+
+fn rename_mic(ui: &AppWindow) {
+    ui.set_renaming(true);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let result = mixcue_platform::rename_virtual_mic();
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.set_renaming(false);
+            match result {
+                Ok(true) => {
+                    ui.set_rename_offer(false);
+                    ui.set_notice(
+                        tr("Renamed. Restart Discord or other apps to see the new name.").into(),
+                    );
+                }
+                Ok(false) => ui.set_notice(tr("Windows did not accept the new name.").into()),
+                Err(InstallError::Cancelled) => ui.set_notice(tr("Rename cancelled.").into()),
+                Err(e) => ui.set_notice(error_text(&e).into()),
             }
         });
     });
@@ -390,6 +414,10 @@ fn open_url(url: &str) {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = mixcue_platform::run_elevated_task(&args) {
+        std::process::exit(code);
+    }
     i18n::init();
     let ui = AppWindow::new()?;
     i18n::apply(i18n::resolve("auto", &mixcue_platform::system_language()));
@@ -415,6 +443,19 @@ fn main() -> Result<(), slint::PlatformError> {
         if let Some(ui) = weak.upgrade() {
             install(&ui, l.clone());
         }
+    });
+    let weak = ui.as_weak();
+    ui.on_rename_mic(move || {
+        if let Some(ui) = weak.upgrade() {
+            rename_mic(&ui);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_rename_dismissed(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_rename_offer(false);
+        }
+        save_settings(|s| s.rename_mic_dismissed = true);
     });
     let weak = ui.as_weak();
     let l = level.clone();

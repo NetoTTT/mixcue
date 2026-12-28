@@ -26,6 +26,8 @@ export component AppWindow inherits Window {
     in property <string> status;
     in property <string> vendor-name;
     in-out property <string> notice;
+    in property <bool> rename-offer;
+    in property <bool> renaming;
     in-out property <bool> default-mic;
 
     in property <[SoundItem]> sounds;
@@ -45,6 +47,8 @@ export component AppWindow inherits Window {
 
     callback default-mic-toggled(bool);
     callback install-mic();
+    callback rename-mic();
+    callback rename-dismissed();
     callback open-vendor();
     callback play(int);
     callback stop(int);
@@ -142,6 +146,14 @@ export component AppWindow inherits Window {
                     color: Theme.muted;
                     font-size: Theme.type-caption;
                     wrap: word-wrap;
+                }
+                if root.mic-state == MicState.ready && root.rename-offer: Banner {
+                    text: @tr("Apps like Discord list the virtual mic as \"VB-Audio Virtual Cable\". Rename it to \"MixCue Input (VBC)\"? Windows will ask for administrator permission once.");
+                    action: @tr("Rename device");
+                    action-enabled: !root.renaming;
+                    dismissible: true;
+                    action-clicked => { root.rename-mic(); }
+                    dismissed => { root.rename-dismissed(); }
                 }
                 if root.notice != "": Banner {
                     text: root.notice;

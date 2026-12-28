@@ -122,6 +122,18 @@ pub fn vendor() -> Option<Vendor> {
     None
 }
 
+pub fn virtual_mic_renamable() -> bool {
+    false
+}
+
+pub fn rename_virtual_mic() -> Result<bool, InstallError> {
+    Err(InstallError::Unsupported)
+}
+
+pub fn run_elevated_task(_: &[String]) -> Option<i32> {
+    None
+}
+
 pub fn release_virtual_mic() {
     let Some(mods) = pactl(&["list", "short", "modules"]) else {
         return;

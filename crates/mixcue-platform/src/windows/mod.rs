@@ -9,9 +9,21 @@ use endpoints::{Endpoint, Flow};
 const MIC_NAME: &str = "MixCue";
 const DRIVER: &str = "VB-Audio Virtual Cable";
 const VENDOR_DRIVER: &str = "VB-Audio";
+/// Driver name the capture endpoint gets after the elevated rename.
+const RENAMED_DRIVER: &str = "MixCue Input (VBC)";
+pub const INSTALL_ARG: &str = "--install-cable";
+const RENAME_ARG: &str = "--rename-mic";
+
+fn is_virtual_driver(driver: &str) -> bool {
+    driver.contains(VENDOR_DRIVER) || driver == RENAMED_DRIVER
+}
+
+fn is_cable_endpoint(name: &str, driver: &str) -> bool {
+    (driver == DRIVER || driver == RENAMED_DRIVER) && !name.contains("16")
+}
 
 fn is_virtual(e: &Endpoint) -> bool {
-    e.driver.contains(VENDOR_DRIVER)
+    is_virtual_driver(&e.driver)
 }
 
 fn first_real(flow: Flow) -> Option<Endpoint> {
@@ -42,7 +54,7 @@ fn protect_output() -> Option<String> {
 fn cable(flow: Flow) -> Option<Endpoint> {
     let mut found: Vec<Endpoint> = endpoints::list(flow)
         .into_iter()
-        .filter(|e| e.driver == DRIVER && !e.name.contains("16"))
+        .filter(|e| is_cable_endpoint(&e.name, &e.driver))
         .collect();
     found.sort_by_key(|e| e.name.is_empty());
     found.into_iter().next()
@@ -127,6 +139,49 @@ pub fn install_virtual_mic(progress: &dyn Fn(InstallStep)) -> Result<VirtualMic,
 
 pub fn release_virtual_mic() {}
 
+fn rename_capture() -> bool {
+    match cable(Flow::Capture) {
+        Some(e) if e.driver == RENAMED_DRIVER => true,
+        Some(e) => endpoints::set_interface_name(&e.id, Flow::Capture, RENAMED_DRIVER),
+        None => false,
+    }
+}
+
+pub fn virtual_mic_renamable() -> bool {
+    cable(Flow::Capture).is_some_and(|e| e.driver != RENAMED_DRIVER)
+}
+
+pub fn rename_virtual_mic() -> Result<bool, InstallError> {
+    let exe = std::env::current_exe().map_err(|e| InstallError::Setup(e.to_string()))?;
+    let dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let code = elevate::run_and_wait(&exe, RENAME_ARG, &dir)?;
+    Ok(code == 0 && !virtual_mic_renamable())
+}
+
+pub fn run_elevated_task(args: &[String]) -> Option<i32> {
+    match args.first().map(String::as_str) {
+        Some(RENAME_ARG) => Some(if rename_capture() { 0 } else { 1 }),
+        Some(INSTALL_ARG) => {
+            let setup = std::path::Path::new(args.get(1)?);
+            let status = std::process::Command::new(setup)
+                .args(vbcable::SETUP_ARGS)
+                .current_dir(setup.parent()?)
+                .status();
+            if status.is_err() {
+                return Some(2);
+            }
+            for _ in 0..20 {
+                if cable(Flow::Capture).is_some() {
+                    return Some(if rename_capture() { 0 } else { 1 });
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            Some(1)
+        }
+        _ => None,
+    }
+}
+
 pub fn monitor_outputs() -> (Vec<crate::OutputDevice>, Option<String>) {
     let real: Vec<Endpoint> = endpoints::list(Flow::Render)
         .into_iter()
@@ -157,4 +212,37 @@ pub fn system_language() -> String {
     let mut buf = [0u16; 85];
     let n = unsafe { GetUserDefaultLocaleName(&mut buf) };
     String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cable_matches_before_and_after_rename() {
+        assert!(is_cable_endpoint(
+            "CABLE Output (VB-Audio Virtual Cable)",
+            DRIVER
+        ));
+        assert!(is_cable_endpoint(
+            "MixCue (MixCue Input (VBC))",
+            RENAMED_DRIVER
+        ));
+        assert!(!is_cable_endpoint(
+            "CABLE In 16ch (VB-Audio Virtual Cable)",
+            DRIVER
+        ));
+        assert!(!is_cable_endpoint(
+            "Microphone (Realtek)",
+            "Realtek High Definition Audio"
+        ));
+    }
+
+    #[test]
+    fn virtual_matches_before_and_after_rename() {
+        assert!(is_virtual_driver(DRIVER));
+        assert!(is_virtual_driver("VB-Audio Cable A"));
+        assert!(is_virtual_driver(RENAMED_DRIVER));
+        assert!(!is_virtual_driver("Logitech USB Headset"));
+    }
 }

@@ -24,7 +24,7 @@ const SOURCE: Source = Source::Download {
     sha256: "bc44e8974191a5a2427d6c979e2dab08dbb09925f3f435dfa2f0ba3e45b6eb90",
 };
 
-const SETUP_ARGS: &str = "-i -h";
+pub const SETUP_ARGS: [&str; 2] = ["-i", "-h"];
 
 pub const VENDOR: crate::Vendor = crate::Vendor {
     name: "VB-Audio Virtual Cable",
@@ -46,7 +46,9 @@ pub fn install(progress: &dyn Fn(InstallStep)) -> Result<(), InstallError> {
         "VBCABLE_Setup_x64.exe"
     });
     progress(InstallStep::WaitingForUser);
-    let result = elevate::run_and_wait(&setup, SETUP_ARGS, &dir);
+    let helper = std::env::current_exe().map_err(|e| InstallError::Setup(e.to_string()))?;
+    let args = format!("{} \"{}\"", super::INSTALL_ARG, setup.display());
+    let result = elevate::run_and_wait(&helper, &args, &dir).map(|_| ());
     if matches!(SOURCE, Source::Download { .. }) {
         let _ = std::fs::remove_dir_all(&dir);
     }

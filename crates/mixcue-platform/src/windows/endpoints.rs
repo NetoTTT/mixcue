@@ -199,3 +199,78 @@ pub fn rename(id: &str, name: &str) -> bool {
             .is_ok()
     }
 }
+
+const INTERFACE_NAME_VALUE: &str = "{b3f8fa53-0004-438e-9003-51a46e139bfc},6";
+
+fn endpoint_key(id: &str, flow: Flow) -> Option<String> {
+    let guid = id.rsplit('.').next().filter(|g| g.starts_with('{'))?;
+    let kind = match flow {
+        Flow::Render => "Render",
+        Flow::Capture => "Capture",
+    };
+    Some(format!(
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\{kind}\{guid}\Properties"
+    ))
+}
+
+/// Sets the driver part of "Name (Driver)". Needs administrator rights.
+pub fn set_interface_name(id: &str, flow: Flow, name: &str) -> bool {
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_SET_VALUE, REG_SZ,
+    };
+    if let Ok(p) = policy() {
+        let w = wide(id);
+        let value = lpwstr(name);
+        unsafe {
+            let _ = p.SetPropertyValue(
+                PCWSTR(w.as_ptr()),
+                BOOL(0),
+                &PKEY_DeviceInterface_FriendlyName,
+                &value,
+            );
+        }
+    }
+    let Some(path) = endpoint_key(id, flow) else {
+        return false;
+    };
+    let (path, value_name, data) = (wide(&path), wide(INTERFACE_NAME_VALUE), wide(name));
+    let bytes: Vec<u8> = data.iter().flat_map(|c| c.to_le_bytes()).collect();
+    unsafe {
+        let mut key = HKEY::default();
+        if RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(path.as_ptr()),
+            None,
+            KEY_SET_VALUE,
+            &mut key,
+        )
+        .is_err()
+        {
+            return false;
+        }
+        let ok =
+            RegSetValueExW(key, PCWSTR(value_name.as_ptr()), None, REG_SZ, Some(&bytes)).is_ok();
+        let _ = RegCloseKey(key);
+        ok
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn endpoint_key_from_id() {
+        assert_eq!(
+            endpoint_key(
+                "{0.0.1.00000000}.{84a52e58-3b97-46fb-ab69-6a59317db41e}",
+                Flow::Capture
+            )
+            .as_deref(),
+            Some(
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Capture\{84a52e58-3b97-46fb-ab69-6a59317db41e}\Properties"
+            )
+        );
+        assert_eq!(endpoint_key("garbage", Flow::Render), None);
+    }
+}

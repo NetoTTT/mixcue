@@ -146,3 +146,18 @@ msgstr "Ganho automático"
 
 msgid "Your microphone is very quiet. Raise the gain or turn on Auto gain."
 msgstr "Seu microfone está muito baixo. Aumente o ganho ou ative o Ganho automático."
+
+msgid "Apps like Discord list the virtual mic as \"VB-Audio Virtual Cable\". Rename it to \"MixCue Input (VBC)\"? Windows will ask for administrator permission once."
+msgstr "Apps como o Discord mostram o microfone virtual como \"VB-Audio Virtual Cable\". Renomear para \"MixCue Input (VBC)\"? O Windows vai pedir permissão de administrador uma vez."
+
+msgid "Rename device"
+msgstr "Renomear dispositivo"
+
+msgid "Renamed. Restart Discord or other apps to see the new name."
+msgstr "Renomeado. Reinicie o Discord ou outros apps para ver o novo nome."
+
+msgid "Windows did not accept the new name."
+msgstr "O Windows não aceitou o novo nome."
+
+msgid "Rename cancelled."
+msgstr "Renomeação cancelada."
