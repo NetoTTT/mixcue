@@ -201,22 +201,34 @@ impl Library {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }
 
-    pub fn load_from(path: &Path) -> Library {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return Library::default();
+    pub fn load_from(path: &Path) -> Option<Library> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Library::default()),
+            Err(_) => return None,
         };
-        Library::parse(&text).unwrap_or_else(|_| {
-            let _ = std::fs::rename(path, path.with_extension("json.bak"));
-            Library::default()
-        })
+        match Library::parse(&text) {
+            Ok(lib) => Some(lib),
+            Err(_) => {
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                let bak = path.with_extension(format!("json.{stamp}.bak"));
+                std::fs::rename(path, bak).ok().map(|_| Library::default())
+            }
+        }
     }
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
+        use std::io::Write;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, self.to_text())?;
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(self.to_text().as_bytes())?;
+        f.sync_all()?;
+        drop(f);
         std::fs::rename(&tmp, path)
     }
 
@@ -241,6 +253,9 @@ impl Library {
     }
 
     pub fn add_sound(&mut self, key: &str) -> bool {
+        for f in &mut self.folders {
+            f.excluded.retain(|k| k != key);
+        }
         let e = self.entry_mut(key);
         let was = e.added;
         e.added = true;
@@ -299,16 +314,20 @@ impl Library {
     }
 
     pub fn list_items(&self, list: &UserList, all: &[Item]) -> Vec<Item> {
+        let index: HashMap<&str, &Item> = all.iter().map(|it| (it.key.as_str(), it)).collect();
         list.sounds
             .iter()
             .map(|k| {
-                all.iter().find(|it| it.key == *k).cloned().unwrap_or(Item {
-                    key: k.clone(),
-                    name: self.entry(k).map_or_else(|| stem(k), |e| e.name.clone()),
-                    folder: None,
-                    added: false,
-                    available: false,
-                })
+                index
+                    .get(k.as_str())
+                    .map(|it| (*it).clone())
+                    .unwrap_or(Item {
+                        key: k.clone(),
+                        name: self.entry(k).map_or_else(|| stem(k), |e| e.name.clone()),
+                        folder: None,
+                        added: false,
+                        available: false,
+                    })
             })
             .collect()
     }
@@ -329,23 +348,34 @@ impl Library {
         }
     }
 
-    pub fn remove_folder(&mut self, index: usize, scan: &Scan) {
+    pub fn remove_folder(&mut self, index: usize) {
         if index >= self.folders.len() {
             return;
         }
-        let gone: HashSet<String> = self
-            .resolve(scan)
-            .into_iter()
-            .filter(|it| it.folder == Some(index) && !it.added)
-            .map(|it| it.key)
+        let removed = self.folders.remove(index);
+        let added: HashSet<&str> = self
+            .sounds
+            .iter()
+            .filter(|e| e.added)
+            .map(|e| e.path.as_str())
             .collect();
-        self.folders.remove(index);
-        let still: HashSet<String> = self.resolve(scan).into_iter().map(|it| it.key).collect();
-        let drop: HashSet<&String> = gone.iter().filter(|k| !still.contains(*k)).collect();
+        let folders = &self.folders;
+        let covered = |k: &str| {
+            added.contains(k)
+                || folders.iter().any(|f| {
+                    Path::new(k).starts_with(&f.path) && !f.excluded.iter().any(|x| x == k)
+                })
+        };
+        let drop: HashSet<String> = self
+            .lists
+            .iter()
+            .flat_map(|l| l.sounds.iter())
+            .filter(|k| Path::new(k.as_str()).starts_with(&removed.path) && !covered(k))
+            .cloned()
+            .collect();
         for l in &mut self.lists {
             l.sounds.retain(|k| !drop.contains(k));
         }
-        self.sounds.retain(|e| e.added || !drop.contains(&e.path));
     }
 
     pub fn new_list(&mut self, name: &str, sounds: Vec<String>) -> u32 {
@@ -410,12 +440,22 @@ mod tests {
         let d = temp_dir("corrupt");
         let p = d.join(FILE_NAME);
         std::fs::write(&p, "{not json").unwrap();
-        assert_eq!(Library::load_from(&p), Library::default());
-        assert_eq!(
-            std::fs::read_to_string(d.join("library.json.bak")).unwrap(),
-            "{not json"
-        );
+        assert_eq!(Library::load_from(&p), Some(Library::default()));
+        std::fs::write(&p, "{again").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        assert_eq!(Library::load_from(&p), Some(Library::default()));
+        let baks = std::fs::read_dir(&d)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".bak"))
+            .count();
+        assert_eq!(baks, 2);
         assert!(!p.exists());
+        assert_eq!(
+            Library::load_from(&d.join("none.json")),
+            Some(Library::default())
+        );
+        assert_eq!(Library::load_from(&d), None);
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -427,7 +467,7 @@ mod tests {
         lib.save_to(&p).unwrap();
         lib.save_to(&p).unwrap();
         assert!(!p.with_extension("json.tmp").exists());
-        assert_eq!(Library::load_from(&p), lib);
+        assert_eq!(Library::load_from(&p), Some(lib));
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -485,9 +525,18 @@ mod tests {
         let mut scan = Scan::default();
         scan.folders
             .insert("/f".into(), Some(vec!["/f/x.ogg".into()]));
-        lib.remove_folder(0, &scan);
+        lib.entry_mut("/f/x.ogg").hotkey = Some("F2".into());
+        lib.remove_folder(0);
         assert!(lib.folders.is_empty());
         assert_eq!(lib.lists[0].sounds, vec!["/a/horn.mp3".to_string()]);
+        assert_eq!(lib.entry("/f/x.ogg").unwrap().hotkey.as_deref(), Some("F2"));
+    }
+
+    #[test]
+    fn re_adding_hidden_sound_clears_exclusion() {
+        let mut lib = sample();
+        lib.add_sound("/f/skip.wav");
+        assert!(lib.folders[0].excluded.is_empty());
     }
 
     #[test]

@@ -252,8 +252,8 @@ msgstr "Ocultar “{}” da pasta {}? O arquivo continua no seu computador."
 msgid "Remove “{}” from MixCue? The file stays on your computer."
 msgstr "Remover “{}” do MixCue? O arquivo continua no seu computador."
 
-msgid "Remove the folder {} and its {} sounds from MixCue? The files stay on your computer."
-msgstr "Remover a pasta {} e seus {} sons do MixCue? Os arquivos continuam no seu computador."
+msgid "Remove the folder {} and its {} sounds from MixCue? They also leave your lists. The files stay on your computer."
+msgstr "Remover a pasta {} e seus {} sons do MixCue? Eles também saem das suas listas. Os arquivos continuam no seu computador."
 
 msgid "Delete the list {}? Its sounds stay in MixCue."
 msgstr "Excluir a lista {}? Os sons continuam no MixCue."

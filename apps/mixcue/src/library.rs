@@ -32,6 +32,7 @@ struct State {
     search: String,
     editor: Option<Editor>,
     pending: Option<Pending>,
+    read_only: bool,
 }
 
 thread_local! {
@@ -78,7 +79,10 @@ pub fn save_now() {
     SAVE.with(|t| t.stop());
     if let Some(p) = library::path() {
         STATE.with(|s| {
-            let _ = s.borrow().lib.save_to(&p);
+            let s = s.borrow();
+            if !s.read_only {
+                let _ = s.lib.save_to(&p);
+            }
         });
     }
 }
@@ -127,12 +131,16 @@ pub fn set_volume(ui: &AppWindow, id: i32, volume: f32) {
 }
 
 fn refresh(ui: &AppWindow) {
+    with_state(|s| s.items = s.lib.resolve(&s.scan));
+    render(ui);
+}
+
+fn render(ui: &AppWindow) {
     let playing: HashSet<i32> = crate::playing_ids()
         .into_iter()
         .chain(ui.get_sounds().iter().filter(|r| r.playing).map(|r| r.id))
         .collect();
     let (rows, lists, folders, title, total) = with_state(|s| {
-        s.items = s.lib.resolve(&s.scan);
         let (kind, sel) = s.source;
         let valid = match kind {
             FOLDER => (sel as usize) < s.lib.folders.len(),
@@ -286,7 +294,18 @@ fn rescan(ui: &AppWindow) {
             .filter(|k| !Path::new(k).is_file())
             .collect();
         let _ = weak.upgrade_in_event_loop(move |ui| {
-            with_state(|s| s.scan = scan);
+            with_state(|s| {
+                for (path, files) in scan.folders {
+                    if s.lib.folders.iter().any(|f| f.path == path) {
+                        s.scan.folders.entry(path).or_insert(files);
+                    }
+                }
+                for k in scan.missing {
+                    if s.lib.entry(&k).is_some_and(|e| e.added) && !Path::new(&k).is_file() {
+                        s.scan.missing.insert(k);
+                    }
+                }
+            });
             refresh(&ui);
         });
     });
@@ -406,7 +425,7 @@ fn remove_folder(ui: &AppWindow, index: i32) {
         return;
     };
     let text = trf(
-        "Remove the folder {} and its {} sounds from MixCue? The files stay on your computer.",
+        "Remove the folder {} and its {} sounds from MixCue? They also leave your lists. The files stay on your computer.",
         &[&folder_name(&path), &count.to_string()],
     );
     ask(ui, Pending::Folder(path), text, tr("Remove folder"));
@@ -425,8 +444,7 @@ fn confirmed(ui: &AppWindow) {
         }
         Pending::Folder(path) => with_state(|s| {
             if let Some(i) = s.lib.folders.iter().position(|f| f.path == path) {
-                let scan = s.scan.clone();
-                s.lib.remove_folder(i, &scan);
+                s.lib.remove_folder(i);
                 s.scan.folders.remove(&path);
                 if s.source.0 == FOLDER {
                     s.source = (ALL, -1);
@@ -583,9 +601,9 @@ pub fn setup(ui: &AppWindow) {
     ui.set_editor_items(ModelRc::from(models.picks.clone()));
     MODELS.with(|m| *m.borrow_mut() = Some(models));
 
-    let lib = library::path()
-        .map(|p| Library::load_from(&p))
-        .unwrap_or_default();
+    let loaded = library::path().map_or(Some(Library::default()), |p| Library::load_from(&p));
+    let read_only = loaded.is_none();
+    let lib = loaded.unwrap_or_default();
     ui.set_grid_view(lib.prefs.view == ViewMode::Grid);
     let last = lib.prefs.last_list.clone();
     with_state(|s| {
@@ -600,6 +618,7 @@ pub fn setup(ui: &AppWindow) {
             (ALL, -1)
         };
         s.lib = lib;
+        s.read_only = read_only;
     });
     refresh(ui);
     rescan(ui);
@@ -649,7 +668,7 @@ pub fn setup(ui: &AppWindow) {
     ui.on_search_changed(move |text| {
         with_state(|s| s.search = text.to_string());
         if let Some(ui) = weak.upgrade() {
-            refresh(&ui);
+            render(&ui);
         }
     });
     ui.on_view_changed(|grid| {
