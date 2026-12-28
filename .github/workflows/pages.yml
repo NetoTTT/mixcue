@@ -41,10 +41,10 @@ jobs:
                 date: (.publishedAt | .[0:10]),
                 url: .url,
                 assets: {
-                  windows_installer: pick("setup\.exe$"),
-                  windows_portable: pick("portable\.exe$"),
-                  linux_appimage: pick("\.AppImage$"),
-                  linux_deb: pick("\.deb$")
+                  windows_installer: pick("setup\\.exe$"),
+                  windows_portable: pick("portable\\.exe$"),
+                  linux_appimage: pick("\\.AppImage$"),
+                  linux_deb: pick("\\.deb$")
                 }
               }' release.json > site/public/version.json
           else
