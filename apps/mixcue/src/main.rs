@@ -650,12 +650,16 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         },
     );
+    let weak = ui.as_weak();
     ui.on_language_selected(move |i| {
         let Some(code) = LANGUAGES.get(i as usize) else {
             return;
         };
         apply_language(code);
         save_settings(|s| s.language = code.to_string());
+        if let Some(ui) = weak.upgrade() {
+            ui.set_language_index(i);
+        }
     });
     let weak = ui.as_weak();
     ui.on_default_mic_toggled(move |on| {
