@@ -1,15 +1,322 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-    <meta name="theme-color" content="#20231f" />
-    <meta name="description" content="MixCue is a free, open-source soundboard for Windows and Linux that plays sounds straight into your microphone for Discord, games and calls." />
-    <title>MixCue - Sounds straight into your microphone</title>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="./src/main.tsx"></script>
-  </body>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#20231f">
+<meta name="description" content="MixCue is a free, open-source soundboard that plays sounds straight into your microphone, for Discord, games and calls.">
+<title>MixCue - Sounds straight into your microphone</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<style>
+@font-face { font-family: "Inter"; src: url(fonts/inter.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Plex Mono"; src: url(fonts/plex-mono.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+
+:root {
+  --ink: #20231f; --ink-2: #2c302a; --ink-3: #171915;
+  --paper: #f5f3ec; --paper-2: #ecebe3;
+  --lime: #c7f36b; --lime-ink: #25310d; --lime-dark: #8eaf43; --olive: #6e8f32;
+  --muted: #5d6258; --muted-2: #8f9888; --line: #d9d9cf;
+  --mono: "Plex Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+html { scroll-snap-type: y proximity; }
+.hero, .features, .faq, .closing { scroll-snap-align: start; }
+body { font-family: "Inter", system-ui, sans-serif; background: var(--ink); color: var(--paper); -webkit-font-smoothing: antialiased; }
+a { color: inherit; }
+button { font: inherit; cursor: pointer; }
+::selection { background: var(--lime); color: var(--ink); }
+:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+
+.logo { display: block; flex: none; }
+
+.corner-github { position: fixed; top: 20px; right: 24px; z-index: 50; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 11px; background: #20231fd9; border: 1px solid #ffffff24; box-shadow: 0 4px 14px #0003; color: var(--paper); transition: background .15s, border-color .15s, color .15s; }
+.corner-github svg { width: 21px; height: 21px; }
+.corner-github:hover { background: var(--ink-2); border-color: #c7f36b80; color: var(--lime); }
+
+.hero { min-height: 100vh; display: grid; place-items: center; text-align: center; padding: 24px; background: radial-gradient(ellipse at 50% 55%, #2a2e27 0%, var(--ink) 55%, var(--ink-3) 100%); }
+.brand { display: flex; align-items: center; justify-content: center; gap: 18px; }
+.brand .logo { width: clamp(80px, 11vw, 136px); height: clamp(80px, 11vw, 136px); filter: drop-shadow(0 10px 30px #0008); }
+.brand .logo { --tile: #2f342c; --tile-stroke: #ffffff26; }
+.brand h1 { margin: 0; font-size: clamp(56px, 9vw, 112px); font-weight: 800; letter-spacing: -0.05em; line-height: 1; }
+.brand h1 span, .footer-brand b { color: var(--lime); }
+.tagline { margin: 18px 0 0; color: #b9bdb1; font-size: clamp(15px, 1.6vw, 19px); }
+.download { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-top: 36px; }
+.os-switch { display: inline-flex; padding: 3px; border-radius: 10px; background: #ffffff10; border: 1px solid #ffffff18; }
+.os-switch button { padding: 7px 16px; border: 0; border-radius: 7px; background: transparent; color: #b9bdb1; font-size: 13px; font-weight: 600; }
+.os-switch button[aria-selected="true"] { background: var(--paper); color: var(--ink); }
+.cta { display: inline-flex; align-items: center; gap: 10px; padding: 14px 26px; border-radius: 11px; background: var(--lime); color: var(--lime-ink); font-size: 16px; font-weight: 700; text-decoration: none; box-shadow: 0 3px 0 var(--lime-dark), 0 14px 40px #c7f36b33; transition: transform .12s; }
+.cta:hover { transform: translateY(-1px); }
+.cta:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--lime-dark); }
+.cta svg { width: 17px; height: 17px; }
+.download small { color: var(--muted-2); font-size: 12px; }
+.download small a { color: #d9dccf; }
+.download small a:hover { color: var(--lime); }
+
+.section-title { margin: 0; font-size: clamp(34px, 4.6vw, 58px); font-weight: 800; letter-spacing: -0.045em; line-height: 1.02; }
+.section-title em { font-style: normal; }
+.inner { width: 100%; max-width: 1180px; margin: 0 auto; }
+
+.features { min-height: 100vh; display: flex; align-items: center; padding: 56px 24px; background: var(--paper); color: var(--ink); }
+.features .section-title em { color: var(--olive); }
+.lede { max-width: 580px; margin: 14px 0 0; color: var(--muted); font-size: 15px; line-height: 1.7; }
+.features-grid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 24px; margin-top: 32px; align-items: start; }
+.cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.card { position: relative; display: grid; grid-template-columns: 40px 1fr; padding: 20px 60px 20px 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper-2); overflow: hidden; transition: border-color .15s, transform .15s; }
+.card:hover { border-color: #c3c6b9; transform: translateY(-1px); }
+.num { font: 12px/1.9 var(--mono); color: #8a9180; }
+.card h3 { margin: 0 0 6px; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+.card p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.55; }
+.bars { position: absolute; right: 16px; bottom: 0; display: flex; align-items: flex-end; gap: 4px; }
+.bars i { display: block; width: 5px; border-radius: 2px 2px 0 0; background: #c5cfa4; transition: background .2s; }
+.card:hover .bars i { background: var(--lime); }
+.spec { padding: 22px; border-radius: 14px; background: var(--ink); color: var(--paper); }
+.spec h3 { margin: 0 0 8px; font-size: 18px; font-weight: 600; }
+.spec div { padding: 11px 0; border-top: 1px solid #ffffff16; }
+.spec span { display: block; margin-bottom: 6px; font: 10px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted-2); }
+.spec p { margin: 0; font-size: 13.5px; line-height: 1.55; color: #e4e6dc; }
+
+.faq { min-height: 100vh; display: flex; align-items: center; padding: 40px 24px; background: var(--ink); }
+.faq .section-title em { color: var(--lime); }
+.faq .inner { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.faq-list { width: 100%; margin-top: 28px; display: flex; flex-direction: column; gap: 10px; max-width: 860px; text-align: left; }
+.faq details { border: 1px solid #ffffff16; border-radius: 14px; background: #ffffff06; transition: border-color .15s, background .15s; }
+.faq details[open] { border-color: #c7f36b55; background: #ffffff0a; }
+.faq summary { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 15px 20px; font-size: 16px; font-weight: 600; cursor: pointer; }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after { content: "+"; flex: none; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 8px; background: #ffffff10; color: var(--lime); font: 600 18px/1 var(--mono); transition: transform .2s; }
+.faq details[open] summary::after { transform: rotate(45deg); }
+.faq .answer { padding: 0 22px 20px; color: #c4c8bc; font-size: 15px; line-height: 1.65; }
+.faq .answer p { margin: 0 0 10px; }
+.faq .answer p:last-child { margin: 0; }
+.faq .answer strong { color: var(--paper); }
+.steps { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.steps li { padding: 16px; border-radius: 12px; background: #ffffff08; border: 1px solid #ffffff12; }
+.steps .num { display: block; margin-bottom: 8px; color: var(--lime); font-size: 12px; }
+.steps strong { display: block; margin-bottom: 4px; font-size: 15px; }
+.steps span:last-child { font-size: 13.5px; color: #aeb3a6; }
+.closing { min-height: 100vh; display: flex; flex-direction: column; }
+.community { flex: 1; display: flex; align-items: center; padding: clamp(56px, 8vw, 110px) 24px; background: var(--paper); color: var(--ink); }
+.community .inner { display: grid; grid-template-columns: 1fr 1fr; gap: 56px; }
+.community h2 { margin: 0; font-size: clamp(30px, 3.6vw, 44px); font-weight: 800; letter-spacing: -0.04em; }
+.community .lede { margin: 10px 0 24px; }
+.people { list-style: none; margin: 0 0 22px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.person { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper-2); text-decoration: none; transition: border-color .15s; }
+a.person:hover { border-color: var(--lime-dark); }
+.person img, .initial { width: 40px; height: 40px; border-radius: 10px; flex: none; }
+.initial { display: grid; place-items: center; background: var(--ink); color: var(--lime); font-weight: 700; }
+.person strong { display: block; font-size: 14px; }
+.person small { display: block; font-size: 12px; color: #6f746b; }
+.underline { font-weight: 600; text-decoration: none; border-bottom: 2px solid var(--lime); }
+.timeline { list-style: none; margin: 24px 0 0; padding: 0; border-left: 2px solid var(--line); }
+.timeline > li { position: relative; padding: 0 0 26px 24px; }
+.timeline > li::before { content: ""; position: absolute; left: -7px; top: 6px; width: 12px; height: 12px; border-radius: 50%; background: var(--lime); border: 2px solid var(--ink); }
+.timeline h3 { margin: 0 0 6px; font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+.release-meta { display: flex; align-items: baseline; gap: 12px; margin-bottom: 10px; }
+.release-meta span { padding: 2px 8px; border-radius: 6px; background: var(--ink); color: var(--lime); font: 600 12px/1.6 var(--mono); }
+.release-meta time { font: 12px var(--mono); color: #6f746b; }
+.timeline ul { margin: 0; padding-left: 18px; color: #4b5247; font-size: 14px; line-height: 1.7; }
+
+.footer { background: var(--ink-3); color: #b9bdb1; padding: 40px 24px; }
+.footer .inner { display: flex; flex-wrap: wrap; align-items: center; gap: 18px 32px; }
+.footer-brand { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 800; color: var(--paper); letter-spacing: -0.03em; }
+.footer-brand .logo { width: 22px; height: 22px; }
+.footer nav { display: flex; gap: 22px; flex-wrap: wrap; }
+.footer a { color: #d9dccf; text-decoration: none; font-size: 14px; }
+.footer a:hover { color: var(--lime); }
+.footer p { flex-basis: 100%; margin: 0; font-size: 12.5px; color: var(--muted-2); }
+.footer p a { font-size: inherit; }
+
+@media (max-width: 900px) {
+  .features-grid, .community .inner, .steps { grid-template-columns: 1fr; }
+  .cards { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="logo" viewBox="0 0 100 100">
+    <rect x="3" y="3" width="94" height="94" rx="20" style="fill: var(--tile, #20231F); stroke: var(--tile-stroke, none); stroke-width: 1.5"/>
+    <g transform="translate(13 13) scale(0.74)">
+      <path d="M56 14 H30 Q14 14 14 30 V70 Q14 86 30 86 H56 Q66 86 66 76 V72 Q66 66 60 66 H46 Q36 66 36 56 V44 Q36 34 46 34 H60 Q66 34 66 28 V24 Q66 14 56 14 Z" fill="#F5F3EC"/>
+      <rect x="70" y="30" width="17" height="40" rx="10" fill="#C7F36B"/>
+    </g>
+  </symbol>
+</svg>
+
+<a class="corner-github" href="https://github.com/NetoTTT/mixcue" target="_blank" rel="noreferrer" aria-label="MixCue on GitHub">
+  <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+</a>
+
+<section class="hero">
+  <div>
+    <div class="brand">
+      <svg class="logo" aria-hidden="true"><use href="#logo"/></svg>
+      <h1>Mix<span>Cue</span></h1>
+    </div>
+    <p class="tagline">Sounds straight into your microphone.</p>
+    <div class="download">
+      <div class="os-switch" role="tablist" aria-label="Operating system">
+        <button type="button" role="tab" data-os="windows" aria-selected="true">Windows</button>
+        <button type="button" role="tab" data-os="linux" aria-selected="false">Linux</button>
+      </div>
+      <a class="cta" id="cta" href="https://github.com/NetoTTT/mixcue/releases/latest" target="_blank" rel="noreferrer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+        <span id="cta-label">Download for Windows</span>
+      </a>
+      <small id="cta-note">Free and open source</small>
+    </div>
+  </div>
+</section>
+
+<section class="features" id="features">
+  <div class="inner">
+    <h2 class="section-title">A soundboard,<br><em>built for your mic.</em></h2>
+    <p class="lede">MixCue plays sounds straight into your microphone. Pick "MixCue" as your mic in Discord or a game and your friends hear your voice and the sounds together.</p>
+    <div class="features-grid">
+      <ol class="cards">
+        <li class="card"><span class="num">01</span><div><h3>Hold to play</h3><p>Press a key and the sound plays. Let go and it stops instantly. Toggle and one-shot modes are there too, chosen per sound.</p></div><span class="bars"><i style="height:10px"></i><i style="height:30px"></i><i style="height:18px"></i><i style="height:40px"></i></span></li>
+        <li class="card"><span class="num">02</span><div><h3>Your voice stays in</h3><p>Your real microphone passes through MixCue together with the sounds, with automatic gain and a limiter so nothing clips.</p></div><span class="bars"><i style="height:17px"></i><i style="height:41px"></i><i style="height:23px"></i><i style="height:43px"></i></span></li>
+        <li class="card"><span class="num">03</span><div><h3>Plug and play</h3><p>The virtual microphone is set up for you. On Windows it is one click; on Linux nothing needs to be installed.</p></div><span class="bars"><i style="height:12px"></i><i style="height:34px"></i><i style="height:28px"></i><i style="height:46px"></i></span></li>
+        <li class="card"><span class="num">04</span><div><h3>Light on your PC</h3><p>Written in Rust. Low CPU and memory, so it stays out of the way of your game.</p></div><span class="bars"><i style="height:19px"></i><i style="height:33px"></i><i style="height:19px"></i><i style="height:49px"></i></span></li>
+      </ol>
+      <aside class="spec">
+        <h3>At a glance</h3>
+        <div><span>Formats</span><p>WAV · MP3 · OGG · FLAC · M4A · Opus</p></div>
+        <div><span>Platforms</span><p>Windows 10/11 · Linux</p></div>
+        <div><span>Works with</span><p>Discord, games, calls: any app that lets you choose a microphone</p></div>
+        <div><span>Virtual mic</span><p>VB-Cable on Windows, downloaded from VB-Audio. Built in on Linux</p></div>
+        <div><span>License</span><p>GPL-3.0, free and open source</p></div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<section class="faq" id="faq">
+  <div class="inner">
+    <h2 class="section-title">Questions,<br><em>answered.</em></h2>
+    <div class="faq-list">
+      <details>
+        <summary>How does it work?</summary>
+        <div class="answer">
+          <ol class="steps">
+            <li><span class="num">01</span><strong>Install</strong><span>Download and open MixCue. The virtual microphone is set up for you.</span></li>
+            <li><span class="num">02</span><strong>Pick "MixCue" as your mic</strong><span>In Discord, your game or any call app.</span></li>
+            <li><span class="num">03</span><strong>Press a key</strong><span>Your friends hear your voice and the sound together.</span></li>
+          </ol>
+        </div>
+      </details>
+      <details>
+        <summary>Why does Discord cut my sounds?</summary>
+        <div class="answer"><p>Discord's noise suppression removes anything that isn't a voice. In <strong>Voice &amp; Video</strong>, set <strong>Input Profile</strong> to <strong>Studio</strong> and the sounds come through clean.</p></div>
+      </details>
+      <details>
+        <summary>Is it free?</summary>
+        <div class="answer"><p>Yes. MixCue is free and open source under GPL-3.0. No ads, no account.</p></div>
+      </details>
+      <details>
+        <summary>Do I need to install a driver?</summary>
+        <div class="answer"><p>On Windows, MixCue uses VB-Cable, a free virtual audio cable by VB-Audio. MixCue downloads it from VB-Audio's official site and installs it with one click. On Linux nothing needs to be installed.</p></div>
+      </details>
+      <details>
+        <summary>Does it work in games?</summary>
+        <div class="answer"><p>Yes. Any game or app that lets you choose a microphone can use "MixCue". It is light on CPU and memory, so it won't slow your game down.</p></div>
+      </details>
+      <details>
+        <summary>Can I still hear the sounds myself?</summary>
+        <div class="answer"><p>Turn on <strong>Hear myself</strong> in Settings and pick your headphones. You'll hear exactly what your friends hear.</p></div>
+      </details>
+    </div>
+  </div>
+</section>
+
+<div class="closing">
+  <section class="community" id="community">
+    <div class="inner">
+      <div>
+        <h2>Contributors</h2>
+        <p class="lede">MixCue is built in the open. Thanks to everyone who helps.</p>
+        <ul class="people" id="people"></ul>
+        <a class="underline" href="https://github.com/NetoTTT/mixcue" target="_blank" rel="noreferrer">Contribute on GitHub</a>
+      </div>
+      <div>
+        <h2>Changelog</h2>
+        <ol class="timeline" id="timeline"></ol>
+      </div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <div class="inner">
+      <div class="footer-brand"><svg class="logo" aria-hidden="true"><use href="#logo"/></svg><span>Mix<b>Cue</b></span></div>
+      <nav>
+        <a href="https://github.com/NetoTTT/mixcue" target="_blank" rel="noreferrer">GitHub</a>
+        <a href="https://github.com/NetoTTT/mixcue/releases" target="_blank" rel="noreferrer">Releases</a>
+        <a href="https://github.com/NetoTTT/mixcue/blob/main/ROADMAP.md" target="_blank" rel="noreferrer">Roadmap</a>
+        <a href="https://github.com/NetoTTT/mixcue/issues" target="_blank" rel="noreferrer">Report a bug</a>
+      </nav>
+      <p>Free and open source under <a href="https://www.gnu.org/licenses/gpl-3.0.en.html" target="_blank" rel="noreferrer">GPL-3.0</a>. <a href="https://vb-audio.com/Cable/" target="_blank" rel="noreferrer">VB-Cable</a> is software by <a href="https://vb-audio.com/" target="_blank" rel="noreferrer">VB-Audio</a>.</p>
+    </div>
+  </footer>
+</div>
+
+<script>
+const RELEASES = "https://github.com/NetoTTT/mixcue/releases/latest";
+
+const el = (tag, attrs = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) k === "text" ? (n.textContent = v) : n.setAttribute(k, v);
+  n.append(...kids);
+  return n;
+};
+const json = (url) => fetch(url, { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+
+let version = null;
+let os = /linux|x11/i.test(navigator.userAgent) && !/android/i.test(navigator.userAgent) ? "linux" : "windows";
+
+function renderDownload() {
+  const a = version?.assets ?? {};
+  const main = os === "windows" ? a.windows_installer : a.linux_appimage;
+  const alt = os === "windows" ? a.windows_portable : a.linux_deb;
+  const name = os === "windows" ? "Windows" : "Linux";
+  document.querySelectorAll(".os-switch button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.os === os)));
+  document.getElementById("cta").href = main || RELEASES;
+  document.getElementById("cta-label").textContent = `Download for ${name}`;
+  const note = document.getElementById("cta-note");
+  note.textContent = "";
+  if (version) note.append(`v${version.version} · `);
+  if (alt) note.append(el("a", { href: alt, text: os === "windows" ? "Portable .exe" : ".deb package" }), " · ");
+  note.append("Free and open source");
+}
+document.querySelectorAll(".os-switch button").forEach((b) => b.addEventListener("click", () => { os = b.dataset.os; renderDownload(); }));
+renderDownload();
+json("version.json").then((v) => { version = v; renderDownload(); });
+
+json("contributors.json").then((list) => {
+  const ul = document.getElementById("people");
+  for (const c of list ?? []) {
+    const avatar = c.avatar ?? (c.github ? `https://github.com/${c.github}.png?size=96` : null);
+    const body = [
+      avatar ? el("img", { src: avatar, alt: "", loading: "lazy" }) : el("span", { class: "initial", text: c.name[0] }),
+      el("span", {}, el("strong", { text: c.name }), ...(c.role ? [el("small", { text: c.role })] : [])),
+    ];
+    const card = c.github
+      ? el("a", { class: "person", href: `https://github.com/${c.github}`, target: "_blank", rel: "noreferrer" }, ...body)
+      : el("div", { class: "person" }, ...body);
+    ul.append(el("li", {}, card));
+  }
+});
+
+json("changelog.json").then((list) => {
+  const ol = document.getElementById("timeline");
+  for (const r of list ?? []) {
+    ol.append(el("li", {},
+      el("h3", { text: r.title }),
+      el("div", { class: "release-meta" }, el("span", { text: r.version }), el("time", { text: r.date })),
+      el("ul", {}, ...r.changes.map((c) => el("li", { text: c })))));
+  }
+});
+</script>
+</body>
 </html>

@@ -46,22 +46,15 @@ jobs:
                   linux_appimage: pick("\\.AppImage$"),
                   linux_deb: pick("\\.deb$")
                 }
-              }' release.json > site/public/version.json
+              }' release.json > site/version.json
           else
             echo "no release found, the site falls back to the releases page"
-            rm -f site/public/version.json
+            rm -f site/version.json
           fi
-          cat site/public/version.json || true
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: site/package-lock.json
-      - working-directory: site
-        run: npm ci && npm run build
+          cat site/version.json || true
       - uses: actions/upload-pages-artifact@v4
         with:
-          path: site/dist
+          path: site
 
   deploy:
     needs: build
