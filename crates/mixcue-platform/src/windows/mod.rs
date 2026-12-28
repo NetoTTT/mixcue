@@ -155,20 +155,16 @@ pub fn rename_virtual_mic() -> Result<bool, InstallError> {
     let exe = std::env::current_exe().map_err(|e| InstallError::Setup(e.to_string()))?;
     let dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_default();
     let code = elevate::run_and_wait(&exe, RENAME_ARG, &dir)?;
-    Ok(code == 0 && !virtual_mic_renamable())
+    Ok(code == 0)
 }
 
 pub fn run_elevated_task(args: &[String]) -> Option<i32> {
     match args.first().map(String::as_str) {
         Some(RENAME_ARG) => Some(if rename_capture() { 0 } else { 1 }),
         Some(INSTALL_ARG) => {
-            let setup = std::path::Path::new(args.get(1)?);
-            let status = std::process::Command::new(setup)
-                .args(vbcable::SETUP_ARGS)
-                .current_dir(setup.parent()?)
-                .status();
-            if status.is_err() {
-                return Some(2);
+            let code = vbcable::run_verified_setup();
+            if code != 0 {
+                return Some(code);
             }
             for _ in 0..20 {
                 if cable(Flow::Capture).is_some() {
