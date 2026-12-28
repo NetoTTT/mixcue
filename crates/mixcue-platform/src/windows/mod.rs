@@ -1,3 +1,4 @@
+mod audiosrv;
 mod elevate;
 mod endpoints;
 mod vbcable;
@@ -142,7 +143,13 @@ pub fn release_virtual_mic() {}
 fn rename_capture() -> bool {
     match cable(Flow::Capture) {
         Some(e) if e.driver == RENAMED_DRIVER => true,
-        Some(e) => endpoints::set_interface_name(&e.id, Flow::Capture, RENAMED_DRIVER),
+        Some(e) => {
+            let renamed = endpoints::set_interface_name(&e.id, Flow::Capture, RENAMED_DRIVER);
+            if renamed {
+                audiosrv::restart();
+            }
+            renamed
+        }
         None => false,
     }
 }

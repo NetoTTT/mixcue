@@ -238,7 +238,7 @@ fn install(ui: &AppWindow, level: Levels) {
     });
 }
 
-fn rename_mic(ui: &AppWindow) {
+fn rename_mic(ui: &AppWindow, level: Levels) {
     ui.set_renaming(true);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
@@ -247,6 +247,8 @@ fn rename_mic(ui: &AppWindow) {
             ui.set_renaming(false);
             match result {
                 Ok(true) => {
+                    ENGINE.with(|e| *e.borrow_mut() = None);
+                    show_mic(&ui, &mixcue_platform::ensure_virtual_mic(), &level);
                     ui.set_rename_offer(false);
                     ui.set_renamable(false);
                     ui.set_notice(
@@ -449,9 +451,10 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     let weak = ui.as_weak();
+    let l = level.clone();
     ui.on_rename_mic(move || {
         if let Some(ui) = weak.upgrade() {
-            rename_mic(&ui);
+            rename_mic(&ui, l.clone());
         }
     });
     let weak = ui.as_weak();
