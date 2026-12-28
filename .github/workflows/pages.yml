@@ -1,0 +1,74 @@
+name: Pages
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: false
+        default: ''
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['site/**', '.github/workflows/pages.yml']
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - name: version.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if gh release view $TAG --repo "$GITHUB_REPOSITORY" --json tagName,publishedAt,url,assets > release.json; then
+            jq '
+              def pick(f): ([.assets[] | select(.name | test(f)) | .url] | first) // .url;
+              {
+                version: (.tagName | ltrimstr("v")),
+                date: (.publishedAt | .[0:10]),
+                url: .url,
+                assets: {
+                  windows_installer: pick("setup\.exe$"),
+                  windows_portable: pick("portable\.exe$"),
+                  linux_appimage: pick("\.AppImage$"),
+                  linux_deb: pick("\.deb$")
+                }
+              }' release.json > site/public/version.json
+          else
+            echo "no release found, the site falls back to the releases page"
+            rm -f site/public/version.json
+          fi
+          cat site/public/version.json || true
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - working-directory: site
+        run: npm ci && npm run build
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

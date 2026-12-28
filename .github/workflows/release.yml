@@ -5,12 +5,16 @@ on:
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   package:
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         include:
           - os: windows-latest
@@ -21,32 +25,84 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      APPIMAGE_EXTRACT_AND_RUN: 1
     steps:
       - uses: actions/checkout@v5
+      - name: Check tag version
+        run: |
+          V=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          P=$(grep -m1 '^version' apps/mixcue/Packager.toml | cut -d'"' -f2)
+          [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME, Cargo.toml $V"; exit 1; }
+          [ "$P" = "$V" ] || { echo "Packager.toml $P, Cargo.toml $V"; exit 1; }
+          echo "VERSION=$V" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.os }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-packager
       - name: Linux deps
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libasound2-dev pkg-config cmake
-      - name: Check tag version
         run: |
-          V=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME, Cargo.toml $V"; exit 1; }
-          echo "VERSION=$V" >> "$GITHUB_ENV"
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libasound2-dev pkg-config cmake libfuse2 file desktop-file-utils patchelf squashfs-tools
       - run: cargo build --release --locked -p mixcue
       - name: Package
         working-directory: apps/mixcue
-        run: cargo packager --release -f ${{ matrix.formats }} -c Packager.toml
+        run: cargo packager --release -f ${{ matrix.formats }} -c Packager.toml -v
       - name: Collect
         run: |
           mkdir out
-          cp target/packages/* out/
+          find target/packages -maxdepth 1 -type f \( -name '*.exe' -o -name '*.deb' -o -name '*.AppImage' \) -exec cp {} out/ \;
           if [ "$RUNNER_OS" = Windows ]; then cp target/release/mixcue.exe "out/mixcue_${VERSION}_x64-portable.exe"; fi
           ls -l out
+          [ -n "$(ls out)" ] || { echo "no packages produced"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ runner.os }}
+          path: out/*
+          if-no-files-found: error
+
+  release:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          path: out
+          merge-multiple: true
+      - name: Release notes
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          awk -v v="$V" '
+            $0 ~ "^## \[" v "\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "no CHANGELOG.md section for $V"; exit 1; }
+          cat notes.md
       - uses: softprops/action-gh-release@v2
         with:
+          name: MixCue ${{ github.ref_name }}
+          body_path: notes.md
           files: out/*
-          draft: true
+          draft: false
+          prerelease: false
+          make_latest: true
+          fail_on_unmatched_files: true
+
+  pages:
+    needs: release
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml
+    with:
+      tag: ${{ github.ref_name }}
