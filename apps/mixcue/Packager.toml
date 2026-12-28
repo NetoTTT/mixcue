@@ -7,7 +7,7 @@ description = "Soundboard that plays sounds straight into your microphone"
 homepage = "https://netottt.github.io/mixcue/"
 out-dir = "../../target/packages"
 binaries-dir = "../../target/release"
-category = "AudioVideo"
+category = "Music"
 icons = ["assets/mixcue.ico", "assets/mixcue-256.png"]
 
 [[binaries]]
