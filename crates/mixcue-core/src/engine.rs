@@ -1,8 +1,9 @@
-//! Audio graph: real mic -> mono ring buffer -> (drift-compensated resample, mix sounds, upmix)
-//! -> virtual mic sink. Both callbacks are allocation-free; the UI talks to the output callback
+//! Audio graph: real mic -> mono ring buffer -> (drift-compensated resample, gain and AGC, mix
+//! sounds, limit, upmix) -> virtual mic sink. Both callbacks are allocation-free; the UI talks to the output callback
 //! through a command queue and reads levels, glitch counters and playback state from atomics.
 
 use crate::dsp::{Downmix, MicPath, Stats};
+use crate::gain::{Agc, Limiter};
 use crate::mixer::{Mixer, Playback, MAX_VOICES};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample, StreamConfig, SupportedStreamConfig};
@@ -21,7 +22,8 @@ pub enum Command {
         id: usize,
         volume: f32,
     },
-    MicVolume(f32),
+    MicGain(f32),
+    AutoGain(bool),
 }
 
 #[derive(Debug)]
@@ -95,17 +97,18 @@ fn find_output(host: &cpal::Host, prefix: &str) -> Option<cpal::Device> {
         .find(|d| name(d).starts_with(prefix))
 }
 
-/// Peak level shared with the UI as f32 bits; the input callback writes it without allocating.
+/// Peak level shared with the UI as f32 bits. The audio thread raises it, the UI takes and
+/// clears it, so peaks between polls are not lost.
 #[derive(Clone, Default)]
 pub struct Level(Arc<AtomicU32>);
 
 impl Level {
-    pub fn get(&self) -> f32 {
-        f32::from_bits(self.0.load(Ordering::Relaxed))
+    pub fn take(&self) -> f32 {
+        f32::from_bits(self.0.swap(0, Ordering::Relaxed))
     }
 
-    fn set(&self, v: f32) {
-        self.0.store(v.to_bits(), Ordering::Relaxed);
+    fn raise(&self, v: f32) {
+        self.0.fetch_max(v.max(0.0).to_bits(), Ordering::Relaxed);
     }
 }
 
@@ -114,8 +117,13 @@ pub struct Options<'a> {
     pub output: Option<&'a str>,
     pub input: Option<&'a str>,
     pub exclude_inputs: &'a [&'a str],
-    pub mic_volume: f32,
+    /// Linear manual mic gain.
+    pub mic_gain: f32,
+    pub auto_gain: bool,
+    /// Peak of the final output, what friends hear.
     pub level: Level,
+    /// Peak of the mic after gain and AGC, before sounds are mixed in.
+    pub mic_level: Level,
 }
 
 const BLOCK: usize = 4096;
@@ -168,7 +176,6 @@ fn stream_config(cfg: &SupportedStreamConfig) -> StreamConfig {
 
 struct InputCtx {
     tx: rtrb::Producer<f32>,
-    level: Level,
     stats: Arc<Stats>,
     downmix: Downmix,
     scratch: Box<[f32]>,
@@ -183,7 +190,6 @@ impl InputCtx {
     {
         let ch = self.channels;
         let per = self.scratch.len() / ch * ch;
-        let mut peak = 0.0f32;
         for block in data.chunks(per) {
             let buf = &mut self.scratch[..block.len()];
             for (d, s) in buf.iter_mut().zip(block) {
@@ -192,13 +198,11 @@ impl InputCtx {
             self.downmix.update(buf, ch);
             for frame in buf.chunks_exact(ch) {
                 let s = self.downmix.frame(frame);
-                peak = peak.max(s.abs());
                 if self.tx.push(s).is_err() {
                     self.stats.dropped.fetch_add(1, Ordering::Relaxed);
                 }
             }
         }
-        self.level.set(peak);
     }
 }
 
@@ -209,7 +213,12 @@ struct OutputCtx {
     mixer: Mixer,
     playback: Arc<Playback>,
     mono: Box<[f32]>,
-    mic_volume: f32,
+    mic_gain: f32,
+    agc: Agc,
+    auto_gain: bool,
+    limiter: Limiter,
+    level: Level,
+    mic_level: Level,
     channels: usize,
 }
 
@@ -228,20 +237,36 @@ impl OutputCtx {
                 Command::Stop(id) => self.mixer.stop(id),
                 Command::StopAll => self.mixer.stop_all(),
                 Command::SoundVolume { id, volume } => self.mixer.set_volume(id, volume),
-                Command::MicVolume(v) => self.mic_volume = v,
+                Command::MicGain(v) => self.mic_gain = v,
+                Command::AutoGain(on) => {
+                    if on && !self.auto_gain {
+                        self.agc.reset();
+                    }
+                    self.auto_gain = on;
+                }
             }
         }
         let ch = self.channels;
         for block in data.chunks_mut(self.mono.len() * ch) {
             let mono = &mut self.mono[..block.len() / ch];
-            self.mic.process(&mut self.rx, mono, self.mic_volume);
+            self.mic.process(&mut self.rx, mono, self.mic_gain);
+            if self.auto_gain {
+                self.agc.process(mono);
+            }
+            self.mic_level.raise(peak(mono));
             self.mixer.mix_into(mono);
+            self.limiter.process(mono);
+            self.level.raise(peak(mono));
             for (frame, s) in block.chunks_exact_mut(ch).zip(mono.iter()) {
                 frame.fill((*s).to_sample::<T>());
             }
         }
         self.mixer.report(&self.playback);
     }
+}
+
+fn peak(buf: &[f32]) -> f32 {
+    buf.iter().fold(0.0f32, |m, s| m.max(s.abs()))
 }
 
 macro_rules! by_format {
@@ -305,8 +330,10 @@ pub fn start(opts: Options) -> Result<Engine, EngineError> {
         output,
         input,
         exclude_inputs,
-        mic_volume,
+        mic_gain,
+        auto_gain,
         level,
+        mic_level,
     } = opts;
     let host = cpal::default_host();
     let input = pick_input(&host, input, exclude_inputs).ok_or(EngineError::NoInput)?;
@@ -331,7 +358,6 @@ pub fn start(opts: Options) -> Result<Engine, EngineError> {
 
     let in_ctx = InputCtx {
         tx: mic_tx,
-        level,
         stats: stats.clone(),
         downmix: {
             let mut d = Downmix::default();
@@ -348,7 +374,12 @@ pub fn start(opts: Options) -> Result<Engine, EngineError> {
         mixer: Mixer::with_capacity(MAX_VOICES),
         playback: playback.clone(),
         mono: vec![0.0; BLOCK].into(),
-        mic_volume,
+        mic_gain,
+        agc: Agc::new(out_rate),
+        auto_gain,
+        limiter: Limiter::new(out_rate),
+        level,
+        mic_level,
         channels: out_cfg.channels as usize,
     };
 

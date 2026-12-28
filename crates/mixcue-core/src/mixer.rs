@@ -101,21 +101,6 @@ impl Mixer {
             v.pos += n;
         }
         self.voices.retain(|v| v.pos < v.samples.len());
-        for o in out {
-            *o = soft_limit(*o);
-        }
-    }
-}
-
-#[inline]
-fn soft_limit(x: f32) -> f32 {
-    const KNEE: f32 = std::f32::consts::FRAC_1_SQRT_2;
-    let a = x.abs();
-    if a <= KNEE {
-        x
-    } else {
-        let over = (a - KNEE) / (1.0 - KNEE);
-        (KNEE + (1.0 - KNEE) * over / (1.0 + over)).copysign(x)
     }
 }
 
@@ -159,17 +144,5 @@ mod tests {
         let mut buf = [0.0f32; 4];
         m.mix_into(&mut buf);
         assert_eq!(buf, [0.0; 4]);
-    }
-
-    #[test]
-    fn clamps_output() {
-        let mut m = Mixer::default();
-        m.play(1, Arc::from(vec![0.9f32; 2]), 1.0);
-        let mut buf = [0.9f32; 2];
-        m.mix_into(&mut buf);
-        assert!(buf.iter().all(|s| *s < 1.0 && *s > 0.9));
-        let mut small = [0.5f32; 2];
-        m.mix_into(&mut small);
-        assert_eq!(small, [0.5; 2]);
     }
 }

@@ -13,7 +13,12 @@ fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
 
 /// Runs `exe` as administrator (UAC prompt) and waits for it to exit.
 pub fn run_and_wait(exe: &Path, args: &str, cwd: &Path) -> Result<(), InstallError> {
-    let (verb, file, params, dir) = (wide("runas".as_ref()), wide(exe.as_os_str()), wide(args.as_ref()), wide(cwd.as_os_str()));
+    let (verb, file, params, dir) = (
+        wide("runas".as_ref()),
+        wide(exe.as_os_str()),
+        wide(args.as_ref()),
+        wide(cwd.as_os_str()),
+    );
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS,
@@ -26,7 +31,11 @@ pub fn run_and_wait(exe: &Path, args: &str, cwd: &Path) -> Result<(), InstallErr
     };
     unsafe {
         if let Err(e) = ShellExecuteExW(&mut info) {
-            return Err(if e.code() == ERROR_CANCELLED.to_hresult() { InstallError::Cancelled } else { InstallError::Setup(e.message()) });
+            return Err(if e.code() == ERROR_CANCELLED.to_hresult() {
+                InstallError::Cancelled
+            } else {
+                InstallError::Setup(e.message())
+            });
         }
         WaitForSingleObject(info.hProcess, INFINITE);
         let _ = CloseHandle(info.hProcess);

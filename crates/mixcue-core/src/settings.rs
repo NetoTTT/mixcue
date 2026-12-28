@@ -7,7 +7,10 @@ pub struct Settings {
     pub default_mic: bool,
     pub previous_default_mic: Option<String>,
     pub microphone: Option<String>,
-    pub mic_volume: f32,
+    pub mic_gain_db: f32,
+    pub auto_gain: bool,
+    #[serde(skip_serializing)]
+    pub mic_volume: Option<f32>,
     pub hear_myself: bool,
 }
 
@@ -17,7 +20,9 @@ impl Default for Settings {
             default_mic: false,
             previous_default_mic: None,
             microphone: None,
-            mic_volume: 1.0,
+            mic_gain_db: 0.0,
+            auto_gain: true,
+            mic_volume: None,
             hear_myself: false,
         }
     }
@@ -40,7 +45,14 @@ pub fn dir() -> Option<PathBuf> {
 
 impl Settings {
     pub fn parse(text: &str) -> Settings {
-        serde_json::from_str(text).unwrap_or_default()
+        let mut s: Settings = serde_json::from_str(text).unwrap_or_default();
+        if let Some(v) = s.mic_volume.take() {
+            if !text.contains("\"mic_gain_db\"") {
+                s.mic_gain_db =
+                    crate::gain::lin_to_db(v).clamp(crate::gain::MIN_DB, crate::gain::MAX_DB);
+            }
+        }
+        s
     }
 
     pub fn to_text(&self) -> String {
@@ -73,7 +85,9 @@ mod tests {
             default_mic: true,
             previous_default_mic: Some("{0.0.1}".into()),
             microphone: Some("USB Mic".into()),
-            mic_volume: 0.5,
+            mic_gain_db: 6.0,
+            auto_gain: false,
+            mic_volume: None,
             hear_myself: true,
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
@@ -84,6 +98,21 @@ mod tests {
         assert_eq!(Settings::parse("not json"), Settings::default());
         let partial = Settings::parse(r#"{"default_mic":true}"#);
         assert!(partial.default_mic);
-        assert_eq!(partial.mic_volume, 1.0);
+        assert_eq!(partial.mic_gain_db, 0.0);
+        assert!(partial.auto_gain);
+    }
+
+    #[test]
+    fn migrates_linear_mic_volume() {
+        let s = Settings::parse(r#"{"mic_volume":0.5}"#);
+        assert!((s.mic_gain_db + 6.02).abs() < 0.01);
+        assert_eq!(s.mic_volume, None);
+        assert!(!s.to_text().contains("mic_volume"));
+        assert_eq!(
+            Settings::parse(r#"{"mic_volume":0.0}"#).mic_gain_db,
+            crate::gain::MIN_DB
+        );
+        let both = Settings::parse(r#"{"mic_volume":0.5,"mic_gain_db":3.0}"#);
+        assert_eq!(both.mic_gain_db, 3.0);
     }
 }

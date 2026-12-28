@@ -4,15 +4,20 @@
 #![allow(non_snake_case)]
 
 use std::ffi::c_void;
-use windows::core::{interface, BOOL, GUID, HRESULT, IUnknown, IUnknown_Vtbl, PCWSTR, PWSTR};
-use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
-use windows::Win32::Devices::FunctionDiscovery::{PKEY_DeviceInterface_FriendlyName, PKEY_Device_DeviceDesc, PKEY_Device_FriendlyName};
+use windows::core::{interface, IUnknown, IUnknown_Vtbl, BOOL, GUID, HRESULT, PCWSTR, PWSTR};
+use windows::Win32::Devices::FunctionDiscovery::{
+    PKEY_DeviceInterface_FriendlyName, PKEY_Device_DeviceDesc, PKEY_Device_FriendlyName,
+};
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::{
-    eCapture, eCommunications, eConsole, eMultimedia, eRender, EDataFlow, ERole, IMMDevice, IMMDeviceEnumerator,
-    MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+    eCapture, eCommunications, eConsole, eMultimedia, eRender, EDataFlow, ERole, IMMDevice,
+    IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
 };
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemAlloc, CoTaskMemFree, CLSCTX_ALL, COINIT_APARTMENTTHREADED, STGM_READ};
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoTaskMemAlloc, CoTaskMemFree, CLSCTX_ALL,
+    COINIT_APARTMENTTHREADED, STGM_READ,
+};
 use windows::Win32::System::Variant::VT_LPWSTR;
 
 const CLSID_POLICY_CONFIG: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
@@ -23,12 +28,30 @@ unsafe trait IPolicyConfig: IUnknown {
     fn GetDeviceFormat(&self, id: PCWSTR, default: BOOL, format: *mut *mut c_void) -> HRESULT;
     fn ResetDeviceFormat(&self, id: PCWSTR) -> HRESULT;
     fn SetDeviceFormat(&self, id: PCWSTR, endpoint: *mut c_void, mix: *mut c_void) -> HRESULT;
-    fn GetProcessingPeriod(&self, id: PCWSTR, default: BOOL, period: *mut i64, min: *mut i64) -> HRESULT;
+    fn GetProcessingPeriod(
+        &self,
+        id: PCWSTR,
+        default: BOOL,
+        period: *mut i64,
+        min: *mut i64,
+    ) -> HRESULT;
     fn SetProcessingPeriod(&self, id: PCWSTR, period: *mut i64) -> HRESULT;
     fn GetShareMode(&self, id: PCWSTR, mode: *mut c_void) -> HRESULT;
     fn SetShareMode(&self, id: PCWSTR, mode: *mut c_void) -> HRESULT;
-    fn GetPropertyValue(&self, id: PCWSTR, fx_store: BOOL, key: *const PROPERTYKEY, value: *mut PROPVARIANT) -> HRESULT;
-    fn SetPropertyValue(&self, id: PCWSTR, fx_store: BOOL, key: *const PROPERTYKEY, value: *const PROPVARIANT) -> HRESULT;
+    fn GetPropertyValue(
+        &self,
+        id: PCWSTR,
+        fx_store: BOOL,
+        key: *const PROPERTYKEY,
+        value: *mut PROPVARIANT,
+    ) -> HRESULT;
+    fn SetPropertyValue(
+        &self,
+        id: PCWSTR,
+        fx_store: BOOL,
+        key: *const PROPERTYKEY,
+        value: *const PROPVARIANT,
+    ) -> HRESULT;
     fn SetDefaultEndpoint(&self, id: PCWSTR, role: ERole) -> HRESULT;
     fn SetEndpointVisibility(&self, id: PCWSTR, visible: BOOL) -> HRESULT;
 }
@@ -80,23 +103,46 @@ fn endpoint(d: &IMMDevice) -> Option<Endpoint> {
     unsafe {
         let id = take(d.GetId().ok()?);
         let store = d.OpenPropertyStore(STGM_READ).ok()?;
-        let read = |key| store.GetValue(key).map(|v| v.to_string()).unwrap_or_default();
-        Some(Endpoint { id, name: read(&PKEY_Device_FriendlyName), driver: read(&PKEY_DeviceInterface_FriendlyName) })
+        let read = |key| {
+            store
+                .GetValue(key)
+                .map(|v| v.to_string())
+                .unwrap_or_default()
+        };
+        Some(Endpoint {
+            id,
+            name: read(&PKEY_Device_FriendlyName),
+            driver: read(&PKEY_DeviceInterface_FriendlyName),
+        })
     }
 }
 
 pub fn list(flow: Flow) -> Vec<Endpoint> {
-    let Ok(e) = enumerator() else { return Vec::new() };
+    let Ok(e) = enumerator() else {
+        return Vec::new();
+    };
     unsafe {
-        let Ok(c) = e.EnumAudioEndpoints(flow.raw(), DEVICE_STATE_ACTIVE) else { return Vec::new() };
-        (0..c.GetCount().unwrap_or(0)).filter_map(|i| c.Item(i).ok()).filter_map(|d| endpoint(&d)).collect()
+        let Ok(c) = e.EnumAudioEndpoints(flow.raw(), DEVICE_STATE_ACTIVE) else {
+            return Vec::new();
+        };
+        (0..c.GetCount().unwrap_or(0))
+            .filter_map(|i| c.Item(i).ok())
+            .filter_map(|d| endpoint(&d))
+            .collect()
     }
 }
 
 /// Default endpoint ids for (console, communications).
 pub fn defaults(flow: Flow) -> (Option<String>, Option<String>) {
-    let Ok(e) = enumerator() else { return (None, None) };
-    let get = |role| unsafe { e.GetDefaultAudioEndpoint(flow.raw(), role).ok().and_then(|d| d.GetId().ok()).map(take) };
+    let Ok(e) = enumerator() else {
+        return (None, None);
+    };
+    let get = |role| unsafe {
+        e.GetDefaultAudioEndpoint(flow.raw(), role)
+            .ok()
+            .and_then(|d| d.GetId().ok())
+            .map(take)
+    };
     (get(eConsole), get(eCommunications))
 }
 
@@ -123,7 +169,10 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
-pub fn set_defaults(console: Option<&str>, communications: Option<&str>) -> windows::core::Result<()> {
+pub fn set_defaults(
+    console: Option<&str>,
+    communications: Option<&str>,
+) -> windows::core::Result<()> {
     let p = policy()?;
     unsafe {
         if let Some(id) = console {
@@ -133,7 +182,8 @@ pub fn set_defaults(console: Option<&str>, communications: Option<&str>) -> wind
         }
         if let Some(id) = communications {
             let w = wide(id);
-            p.SetDefaultEndpoint(PCWSTR(w.as_ptr()), eCommunications).ok()?;
+            p.SetDefaultEndpoint(PCWSTR(w.as_ptr()), eCommunications)
+                .ok()?;
         }
     }
     Ok(())
@@ -144,5 +194,8 @@ pub fn rename(id: &str, name: &str) -> bool {
     let Ok(p) = policy() else { return false };
     let w = wide(id);
     let value = lpwstr(name);
-    unsafe { p.SetPropertyValue(PCWSTR(w.as_ptr()), BOOL(0), &PKEY_Device_DeviceDesc, &value).is_ok() }
+    unsafe {
+        p.SetPropertyValue(PCWSTR(w.as_ptr()), BOOL(0), &PKEY_Device_DeviceDesc, &value)
+            .is_ok()
+    }
 }

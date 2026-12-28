@@ -134,3 +134,9 @@ msgstr "Os sons só tocam enquanto o áudio está funcionando."
 
 msgid "Could not play {}: {}"
 msgstr "Não foi possível tocar {}: {}"
+
+msgid "Auto gain"
+msgstr "Ganho automático"
+
+msgid "Your microphone is very quiet. Raise the gain or turn on Auto gain."
+msgstr "Seu microfone está muito baixo. Aumente o ganho ou ative o Ganho automático."

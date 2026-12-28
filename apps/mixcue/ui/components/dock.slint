@@ -5,13 +5,16 @@ export component Dock inherits Rectangle {
     in property <[string]> mics;
     in property <int> mic-index: -1;
     in property <float> mic-volume: 1;
+    in property <string> mic-gain-text: "0 dB";
     in property <float> mic-level: 0;
+    in property <bool> auto-gain: true;
     in property <bool> hear-myself;
     in property <bool> default-mic;
     in property <bool> default-mic-available;
     callback mic-selected(int);
     callback mic-volume-changed(float);
     callback hear-myself-toggled(bool);
+    callback auto-gain-toggled(bool);
     callback default-mic-toggled(bool);
     callback stop-all;
     background: Theme.dock;
@@ -49,6 +52,14 @@ export component Dock inherits Rectangle {
                     changed(v) => { root.mic-volume-changed(v); }
                 }
             }
+            Text {
+                text: root.mic-gain-text;
+                min-width: 52px;
+                color: Theme.on-dock-muted;
+                font-family: Theme.mono;
+                font-size: Theme.type-caption;
+                vertical-alignment: center;
+            }
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
@@ -63,6 +74,12 @@ export component Dock inherits Rectangle {
         HorizontalLayout {
             spacing: Theme.s5;
             alignment: start;
+            Toggle {
+                label: @tr("Auto gain");
+                on-dark: true;
+                checked: root.auto-gain;
+                toggled(on) => { root.auto-gain-toggled(on); }
+            }
             Toggle {
                 label: @tr("Hear myself");
                 on-dark: true;

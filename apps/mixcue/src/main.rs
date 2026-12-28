@@ -7,6 +7,7 @@ slint::include_modules!();
 use i18n::tr;
 use mixcue_core::decode::{self, DecodeError};
 use mixcue_core::engine::{self, Command, Engine};
+use mixcue_core::gain::{self, QuietWatch};
 use mixcue_core::Settings;
 use mixcue_platform::{InstallError, InstallStep, VirtualMic};
 use slint::{Model, ModelRc, SharedString, VecModel};
@@ -49,7 +50,13 @@ fn fill_mics(ui: &AppWindow, exclude: &[String]) {
     ui.set_mic_index(index);
 }
 
-fn start_engine(ui: &AppWindow, mic: &VirtualMic, level: &engine::Level) {
+#[derive(Clone, Default)]
+struct Levels {
+    out: engine::Level,
+    mic: engine::Level,
+}
+
+fn start_engine(ui: &AppWindow, mic: &VirtualMic, level: &Levels) {
     let VirtualMic::Ready {
         output,
         exclude_inputs,
@@ -59,16 +66,18 @@ fn start_engine(ui: &AppWindow, mic: &VirtualMic, level: &engine::Level) {
         return;
     };
     let exclude: Vec<&str> = exclude_inputs.iter().map(String::as_str).collect();
-    let (input, mic_volume) = SETTINGS.with(|s| {
+    let (input, gain_db, auto_gain) = SETTINGS.with(|s| {
         let s = s.borrow();
-        (s.microphone.clone(), s.mic_volume)
+        (s.microphone.clone(), s.mic_gain_db, s.auto_gain)
     });
     let opts = engine::Options {
         output: output.as_deref(),
         input: input.as_deref(),
         exclude_inputs: &exclude,
-        mic_volume,
-        level: level.clone(),
+        mic_gain: gain::db_to_lin(gain_db),
+        auto_gain,
+        level: level.out.clone(),
+        mic_level: level.mic.clone(),
     };
     match engine::start(opts) {
         Ok(e) => {
@@ -85,7 +94,7 @@ fn start_engine(ui: &AppWindow, mic: &VirtualMic, level: &engine::Level) {
     }
 }
 
-fn show_mic(ui: &AppWindow, mic: &VirtualMic, level: &engine::Level) {
+fn show_mic(ui: &AppWindow, mic: &VirtualMic, level: &Levels) {
     MIC.with(|m| *m.borrow_mut() = Some(mic.clone()));
     match mic {
         VirtualMic::Ready {
@@ -161,7 +170,7 @@ fn error_text(e: &InstallError) -> String {
     }
 }
 
-fn install(ui: &AppWindow, level: engine::Level) {
+fn install(ui: &AppWindow, level: Levels) {
     ui.set_mic_state(MicState::Installing);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
@@ -340,14 +349,17 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     i18n::apply(i18n::resolve("auto", &mixcue_platform::system_language()));
 
-    let level = engine::Level::default();
+    let level = Levels::default();
+    let quiet = Rc::new(RefCell::new(QuietWatch::default()));
     let vendor = mixcue_platform::virtual_mic_vendor();
     if let Some(v) = vendor {
         ui.set_vendor_name(v.name.into());
     }
     SETTINGS.with(|s| {
         let s = s.borrow();
-        ui.set_mic_volume(s.mic_volume);
+        ui.set_mic_volume(gain::db_to_slider(s.mic_gain_db));
+        ui.set_mic_gain_text(gain::db_label(s.mic_gain_db).into());
+        ui.set_auto_gain(s.auto_gain);
         ui.set_hear_myself(s.hear_myself);
     });
     show_mic(&ui, &mixcue_platform::ensure_virtual_mic(), &level);
@@ -373,13 +385,16 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     let volume_save = Rc::new(slint::Timer::default());
+    let weak = ui.as_weak();
+    let q = quiet.clone();
     ui.on_mic_volume_changed(move |v| {
-        ENGINE.with(|e| {
-            if let Some(e) = e.borrow_mut().as_mut() {
-                e.send(Command::MicVolume(v));
-            }
-        });
-        SETTINGS.with(|s| s.borrow_mut().mic_volume = v);
+        let db = gain::slider_to_db(v);
+        send(Command::MicGain(gain::db_to_lin(db)));
+        if let Some(ui) = weak.upgrade() {
+            ui.set_mic_gain_text(gain::db_label(db).into());
+        }
+        q.borrow_mut().reset();
+        SETTINGS.with(|s| s.borrow_mut().mic_gain_db = db);
         volume_save.start(
             slint::TimerMode::SingleShot,
             Duration::from_millis(500),
@@ -387,6 +402,12 @@ fn main() -> Result<(), slint::PlatformError> {
         );
     });
     ui.on_hear_myself_toggled(|on| save_settings(|s| s.hear_myself = on));
+    let q = quiet.clone();
+    ui.on_auto_gain_toggled(move |on| {
+        send(Command::AutoGain(on));
+        q.borrow_mut().reset();
+        save_settings(|s| s.auto_gain = on);
+    });
 
     let sounds = Rc::new(VecModel::<SoundItem>::default());
     ui.set_sounds(ModelRc::from(sounds.clone()));
@@ -492,7 +513,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let l = level.clone();
     let meter_tick = move || {
         let Some(ui) = weak.upgrade() else { return };
-        let peak = l.get().min(1.0);
+        let peak = l.out.take().min(1.0);
         let shown = ui.get_mic_level();
         let next = if peak >= shown {
             peak
@@ -517,10 +538,21 @@ fn main() -> Result<(), slint::PlatformError> {
         Duration::from_millis(250),
         move || {
             let Some(ui) = weak.upgrade() else { return };
+            let watching = ENGINE.with(|e| e.borrow().is_some())
+                && SETTINGS.with(|s| {
+                    let s = s.borrow();
+                    !s.auto_gain && s.mic_gain_db > gain::MIN_DB
+                });
+            if quiet.borrow_mut().update(level.mic.take(), 0.25, watching) {
+                ui.set_notice(
+                    tr("Your microphone is very quiet. Raise the gain or turn on Auto gain.")
+                        .into(),
+                );
+            }
             if f.running() || !ui.window().is_visible() || ui.window().is_minimized() {
                 return;
             }
-            if level.get() >= 0.01 {
+            if level.out.take() >= 0.01 {
                 let tick = meter_tick.clone();
                 f.start(slint::TimerMode::Repeated, Duration::from_millis(50), tick);
             }

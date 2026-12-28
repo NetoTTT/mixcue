@@ -36,7 +36,9 @@ export component AppWindow inherits Window {
     in property <[string]> mics;
     in property <int> mic-index: -1;
     in-out property <float> mic-volume: 1;
+    in property <string> mic-gain-text: "0 dB";
     in property <float> mic-level;
+    in-out property <bool> auto-gain: true;
     in-out property <bool> hear-myself;
 
     callback default-mic-toggled(bool);
@@ -54,6 +56,7 @@ export component AppWindow inherits Window {
     callback mic-selected(int);
     callback mic-volume-changed(float);
     callback hear-myself-toggled(bool);
+    callback auto-gain-toggled(bool);
 
     VerticalLayout {
         Rectangle {
@@ -194,12 +197,15 @@ export component AppWindow inherits Window {
             mics: root.mics;
             mic-index: root.mic-index;
             mic-volume: root.mic-volume;
+            mic-gain-text: root.mic-gain-text;
             mic-level: root.mic-level;
+            auto-gain: root.auto-gain;
             hear-myself: root.hear-myself;
             default-mic: root.default-mic;
             default-mic-available: root.mic-state == MicState.ready;
             mic-selected(i) => { root.mic-selected(i); }
             mic-volume-changed(v) => { root.mic-volume = v; root.mic-volume-changed(v); }
+            auto-gain-toggled(on) => { root.auto-gain = on; root.auto-gain-toggled(on); }
             hear-myself-toggled(on) => { root.hear-myself = on; root.hear-myself-toggled(on); }
             default-mic-toggled(on) => { root.default-mic = on; root.default-mic-toggled(on); }
             stop-all => { root.stop-all(); }
