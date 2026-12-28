@@ -46,6 +46,7 @@ On Debian/Ubuntu/Mint also install `libfontconfig1-dev libxkbcommon-dev libasoun
 apps/mixcue/             the app (Slint UI)
 crates/mixcue-core/      code shared by every OS: config, decoding, mixer, engine
 crates/mixcue-platform/  OS-specific code in windows/ and linux/, behind one public API
+site/                    the website (https://netottt.github.io/mixcue/)
 ```
 
 Code that behaves the same everywhere belongs in the core; the app never touches OS details directly.
