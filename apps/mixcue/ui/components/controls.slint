@@ -125,7 +125,7 @@ export component Meter inherits Rectangle {
         for index in root.segments: Rectangle {
             border-radius: 1px;
             background: index < root.level * root.segments
-                ? (index >= root.segments * 0.85 ? Theme.coral : Theme.signal)
+                ? (index >= root.segments * 0.9 ? Theme.coral : Theme.signal)
                 : #3b4238;
         }
     }

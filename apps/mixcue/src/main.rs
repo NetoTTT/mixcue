@@ -574,12 +574,12 @@ fn main() -> Result<(), slint::PlatformError> {
     let l = level.clone();
     let meter_tick = move || {
         let Some(ui) = weak.upgrade() else { return };
-        let peak = l.out.take().min(1.0);
+        let peak = meter_position(l.out.take());
         let shown = ui.get_mic_level();
         let next = if peak >= shown {
             peak
         } else {
-            (shown - 0.06).max(peak)
+            (shown - 0.03).max(peak)
         };
         let next = if next < 0.01 { 0.0 } else { next };
         if next != shown {
@@ -638,4 +638,12 @@ fn main() -> Result<(), slint::PlatformError> {
     ENGINE.with(|s| s.borrow_mut().take());
     mixcue_platform::release_virtual_mic();
     Ok(())
+}
+
+/// Maps a linear peak to the meter's 0..1 scale on a -60..0 dBFS range.
+fn meter_position(peak: f32) -> f32 {
+    if peak <= 0.001 {
+        return 0.0;
+    }
+    ((20.0 * peak.log10() + 60.0) / 60.0).clamp(0.0, 1.0)
 }
