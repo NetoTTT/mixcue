@@ -168,8 +168,8 @@ msgstr "Automático"
 msgid "Not installed"
 msgstr "Não instalado"
 
-msgid "Using Discord? Turn off Noise Suppression (Krisp), Echo Cancellation and Automatic Gain Control for the MixCue microphone, or sounds will be cut."
-msgstr "Usa o Discord? Desative a Supressão de ruído (Krisp), o Cancelamento de eco e o Controle automático de ganho para o microfone do MixCue, senão os sons serão cortados."
+msgid "Using Discord? In Voice & Video, set Input Profile to Studio. Voice Isolation (Krisp) cuts the sounds."
+msgstr "Usa o Discord? Em Voz e vídeo, escolha o perfil de entrada Estúdio. O Isolamento de voz (Krisp) corta os sons."
 
 msgid "FOLDERS"
 msgstr "PASTAS"
