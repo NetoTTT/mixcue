@@ -5,18 +5,28 @@ mod i18n;
 slint::include_modules!();
 
 use i18n::tr;
+use mixcue_core::decode::{self, DecodeError};
 use mixcue_core::engine::{self, Command, Engine};
 use mixcue_core::Settings;
 use mixcue_platform::{InstallError, InstallStep, VirtualMic};
 use slint::{Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
+
+type Clip = (u32, Arc<[f32]>);
 
 thread_local! {
     static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
     static MIC: RefCell<Option<VirtualMic>> = const { RefCell::new(None) };
     static SETTINGS: RefCell<Settings> = RefCell::new(Settings::load());
+    static PATHS: RefCell<HashMap<i32, PathBuf>> = RefCell::new(HashMap::new());
+    static CLIPS: RefCell<HashMap<i32, Clip>> = RefCell::new(HashMap::new());
+    static STARTED: RefCell<HashMap<i32, u64>> = RefCell::new(HashMap::new());
+    static POLL: slint::Timer = slint::Timer::default();
 }
 
 fn save_settings(f: impl FnOnce(&mut Settings)) {
@@ -174,13 +184,18 @@ fn install(ui: &AppWindow, level: engine::Level) {
     });
 }
 
-fn add_sounds(ui: &AppWindow, names: Vec<String>) {
+fn add_sounds(ui: &AppWindow, files: Vec<PathBuf>) {
     let sounds = ui.get_sounds();
     let Some(model) = sounds.as_any().downcast_ref::<VecModel<SoundItem>>() else {
         return;
     };
     let first = model.iter().map(|s| s.id + 1).max().unwrap_or(0);
-    for (id, name) in (first..).zip(names) {
+    for (id, path) in (first..).zip(files) {
+        let name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        PATHS.with(|p| p.borrow_mut().insert(id, path));
         model.push(SoundItem {
             id,
             name: name.into(),
@@ -192,6 +207,123 @@ fn add_sounds(ui: &AppWindow, names: Vec<String>) {
         });
     }
     ui.set_total_sounds(model.row_count() as i32);
+}
+
+fn decode_error_text(e: &DecodeError) -> String {
+    match e {
+        DecodeError::Open(m) => i18n::trf("could not open the file ({})", &[m]),
+        DecodeError::TooLarge => tr("the file is too large"),
+        DecodeError::TooLong => i18n::trf(
+            "sounds can be at most {} minutes long",
+            &[&(decode::MAX_SECONDS / 60).to_string()],
+        ),
+        DecodeError::Unsupported => tr("this format is not supported"),
+        DecodeError::Corrupt(m) => i18n::trf("the file is damaged ({})", &[m]),
+    }
+}
+
+fn send(cmd: Command) -> bool {
+    ENGINE.with(|e| e.borrow_mut().as_mut().map(|e| e.send(cmd)).is_some())
+}
+
+fn engine_rate() -> Option<u32> {
+    ENGINE.with(|e| e.borrow().as_ref().map(|e| e.output_rate))
+}
+
+fn playback_blocks() -> u64 {
+    ENGINE.with(|e| {
+        e.borrow().as_ref().map_or(0, |e| {
+            e.playback.blocks.load(std::sync::atomic::Ordering::Acquire)
+        })
+    })
+}
+
+fn set_row(model: &VecModel<SoundItem>, id: i32, f: impl FnOnce(&mut SoundItem)) {
+    if let Some(i) = model.iter().position(|s| s.id == id) {
+        let mut s = model.row_data(i).unwrap();
+        f(&mut s);
+        model.set_row_data(i, s);
+    }
+}
+
+fn with_sounds(ui: &AppWindow, f: impl FnOnce(&VecModel<SoundItem>)) {
+    let sounds = ui.get_sounds();
+    if let Some(m) = sounds.as_any().downcast_ref::<VecModel<SoundItem>>() {
+        f(m);
+    }
+}
+
+fn start_clip(ui: &AppWindow, id: i32, clip: Arc<[f32]>) {
+    with_sounds(ui, |model| {
+        let Some(volume) = model.iter().find(|s| s.id == id).map(|s| s.volume) else {
+            return;
+        };
+        let blocks = playback_blocks();
+        if !send(Command::Play {
+            id: id as usize,
+            samples: clip,
+            volume,
+        }) {
+            return;
+        }
+        STARTED.with(|s| s.borrow_mut().insert(id, blocks));
+        set_row(model, id, |s| {
+            s.playing = true;
+            s.progress = 0.0;
+        });
+    });
+    POLL.with(|poll| {
+        if !poll.running() {
+            let weak = ui.as_weak();
+            poll.start(
+                slint::TimerMode::Repeated,
+                Duration::from_millis(50),
+                move || {
+                    if let Some(ui) = weak.upgrade() {
+                        with_sounds(&ui, poll_playback);
+                    }
+                },
+            );
+        }
+    });
+}
+
+/// Mirrors the engine's playback snapshot into the list; stops itself when nothing plays.
+fn poll_playback(model: &VecModel<SoundItem>) {
+    let (blocks, voices): (u64, HashMap<i32, f32>) = ENGINE.with(|e| {
+        e.borrow().as_ref().map_or((u64::MAX, HashMap::new()), |e| {
+            (
+                e.playback.blocks.load(std::sync::atomic::Ordering::Acquire),
+                e.playback.voices().map(|(id, p)| (id as i32, p)).collect(),
+            )
+        })
+    });
+    let mut any = false;
+    for i in 0..model.row_count() {
+        let mut s = model.row_data(i).unwrap();
+        if !s.playing {
+            continue;
+        }
+        if let Some(p) = voices.get(&s.id) {
+            any = true;
+            if (s.progress - p).abs() > 0.002 {
+                s.progress = *p;
+                model.set_row_data(i, s);
+            }
+            continue;
+        }
+        let started = STARTED.with(|m| m.borrow().get(&s.id).copied().unwrap_or(0));
+        if blocks > started.saturating_add(1) {
+            s.playing = false;
+            s.progress = 0.0;
+            model.set_row_data(i, s);
+        } else {
+            any = true;
+        }
+    }
+    if !any {
+        POLL.with(|p| p.stop());
+    }
 }
 
 fn open_url(url: &str) {
@@ -261,47 +393,84 @@ fn main() -> Result<(), slint::PlatformError> {
         let weak = weak.clone();
         std::thread::spawn(move || {
             let Some(files) = rfd::FileDialog::new()
-                .add_filter(tr("Audio"), &["wav", "mp3", "ogg", "flac"])
+                .add_filter(tr("Audio"), decode::EXTENSIONS)
                 .pick_files()
             else {
                 return;
             };
-            let names: Vec<String> = files
-                .iter()
-                .map(|f| {
-                    f.file_stem()
-                        .map(|s| s.to_string_lossy().into_owned())
-                        .unwrap_or_default()
-                })
-                .collect();
-            let _ = weak.upgrade_in_event_loop(move |ui| add_sounds(&ui, names));
+            let _ = weak.upgrade_in_event_loop(move |ui| add_sounds(&ui, files));
         });
     });
-    let update = |model: &Rc<VecModel<SoundItem>>, id: i32, f: &dyn Fn(&mut SoundItem)| {
-        if let Some(i) = model.iter().position(|s| s.id == id) {
-            let mut s = model.row_data(i).unwrap();
-            f(&mut s);
-            model.set_row_data(i, s);
+    let weak = ui.as_weak();
+    ui.on_play(move |id| {
+        let Some(ui) = weak.upgrade() else { return };
+        let Some(rate) = engine_rate() else {
+            ui.set_notice(tr("Sounds can only play while the audio is running.").into());
+            return;
+        };
+        let cached = CLIPS.with(|c| {
+            c.borrow()
+                .get(&id)
+                .filter(|(r, _)| *r == rate)
+                .map(|(_, clip)| clip.clone())
+        });
+        if let Some(clip) = cached {
+            start_clip(&ui, id, clip);
+            return;
         }
-    };
+        let Some(path) = PATHS.with(|p| p.borrow().get(&id).cloned()) else {
+            return;
+        };
+        let name = ui
+            .get_sounds()
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.name.to_string())
+            .unwrap_or_default();
+        let weak = ui.as_weak();
+        std::thread::spawn(move || {
+            let result = decode::load(&path, rate);
+            let _ = weak.upgrade_in_event_loop(move |ui| match result {
+                Ok(clip) => {
+                    CLIPS.with(|c| c.borrow_mut().insert(id, (rate, clip.clone())));
+                    start_clip(&ui, id, clip);
+                }
+                Err(e) => ui.set_notice(
+                    i18n::trf("Could not play {}: {}", &[&name, &decode_error_text(&e)]).into(),
+                ),
+            });
+        });
+    });
     let model = sounds.clone();
-    ui.on_play(move |id| update(&model, id, &|s| s.playing = true));
-    let model = sounds.clone();
-    ui.on_stop(move |id| update(&model, id, &|s| s.playing = false));
+    ui.on_stop(move |id| {
+        send(Command::Stop(id as usize));
+        set_row(&model, id, |s| {
+            s.playing = false;
+            s.progress = 0.0;
+        });
+    });
     let model = sounds.clone();
     ui.on_stop_all(move || {
+        send(Command::StopAll);
         for i in 0..model.row_count() {
             let mut s = model.row_data(i).unwrap();
             if s.playing {
                 s.playing = false;
+                s.progress = 0.0;
                 model.set_row_data(i, s);
             }
         }
     });
     let model = sounds.clone();
-    ui.on_set_volume(move |id, v| update(&model, id, &|s| s.volume = v));
+    ui.on_set_volume(move |id, v| {
+        send(Command::SoundVolume {
+            id: id as usize,
+            volume: v,
+        });
+        set_row(&model, id, |s| s.volume = v);
+    });
     let model = sounds.clone();
-    ui.on_set_mode(move |id, m| update(&model, id, &|s| s.mode = m));
+    ui.on_set_mode(move |id, m| set_row(&model, id, |s| s.mode = m));
     ui.on_set_hotkey(|id| eprintln!("set-hotkey {id}: not implemented"));
     ui.on_new_list(|| eprintln!("new-list: not implemented"));
     let weak = ui.as_weak();

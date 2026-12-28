@@ -1,8 +1,11 @@
-//! Audio graph: real mic -> mono ring buffer -> (resample, mix sounds, upmix) -> virtual mic sink.
-//! Both callbacks are allocation-free; the UI talks to the output callback through a command queue.
+//! Audio graph: real mic -> mono ring buffer -> (drift-compensated resample, mix sounds, upmix)
+//! -> virtual mic sink. Both callbacks are allocation-free; the UI talks to the output callback
+//! through a command queue and reads levels, glitch counters and playback state from atomics.
 
-use crate::mixer::Mixer;
+use crate::dsp::{Downmix, MicPath, Stats};
+use crate::mixer::{Mixer, Playback, MAX_VOICES};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, Sample, SampleFormat, SizedSample, StreamConfig, SupportedStreamConfig};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
@@ -13,6 +16,11 @@ pub enum Command {
         volume: f32,
     },
     Stop(usize),
+    StopAll,
+    SoundVolume {
+        id: usize,
+        volume: f32,
+    },
     MicVolume(f32),
 }
 
@@ -38,7 +46,10 @@ pub struct Engine {
     _output: cpal::Stream,
     commands: rtrb::Producer<Command>,
     pub input_name: String,
+    pub input_rate: u32,
     pub output_rate: u32,
+    pub stats: Arc<Stats>,
+    pub playback: Arc<Playback>,
 }
 
 impl Engine {
@@ -107,6 +118,188 @@ pub struct Options<'a> {
     pub level: Level,
 }
 
+const BLOCK: usize = 4096;
+
+fn stream_err(e: impl std::fmt::Display) -> EngineError {
+    EngineError::Stream(e.to_string())
+}
+
+/// The device's shared-mode format, or on hosts where the rate is a real hardware choice
+/// (ALSA/JACK), `rate` when the device supports it so no resampling is needed.
+fn choose_config(
+    dev: &cpal::Device,
+    default: SupportedStreamConfig,
+    rate: Option<u32>,
+    input: bool,
+) -> SupportedStreamConfig {
+    let Some(rate) = rate.filter(|r| *r != default.sample_rate() && !cfg!(windows)) else {
+        return default;
+    };
+    let ranges: Vec<_> = if input {
+        dev.supported_input_configs()
+            .map(|c| c.collect())
+            .unwrap_or_default()
+    } else {
+        dev.supported_output_configs()
+            .map(|c| c.collect())
+            .unwrap_or_default()
+    };
+    ranges
+        .into_iter()
+        .filter(|r| {
+            r.channels() == default.channels() && r.sample_format() == default.sample_format()
+        })
+        .find_map(|r| r.try_with_sample_rate(rate))
+        .unwrap_or(default)
+}
+
+fn stream_config(cfg: &SupportedStreamConfig) -> StreamConfig {
+    let mut c = cfg.config();
+    if !cfg!(windows) {
+        let want = cfg.sample_rate() / 100;
+        if let cpal::SupportedBufferSize::Range { min, max } = cfg.buffer_size() {
+            if (*min..=*max).contains(&want) {
+                c.buffer_size = cpal::BufferSize::Fixed(want);
+            }
+        }
+    }
+    c
+}
+
+struct InputCtx {
+    tx: rtrb::Producer<f32>,
+    level: Level,
+    stats: Arc<Stats>,
+    downmix: Downmix,
+    scratch: Box<[f32]>,
+    channels: usize,
+}
+
+impl InputCtx {
+    fn run<T>(&mut self, data: &[T])
+    where
+        T: SizedSample,
+        f32: FromSample<T>,
+    {
+        let ch = self.channels;
+        let per = self.scratch.len() / ch * ch;
+        let mut peak = 0.0f32;
+        for block in data.chunks(per) {
+            let buf = &mut self.scratch[..block.len()];
+            for (d, s) in buf.iter_mut().zip(block) {
+                *d = (*s).to_sample::<f32>();
+            }
+            self.downmix.update(buf, ch);
+            for frame in buf.chunks_exact(ch) {
+                let s = self.downmix.frame(frame);
+                peak = peak.max(s.abs());
+                if self.tx.push(s).is_err() {
+                    self.stats.dropped.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+        self.level.set(peak);
+    }
+}
+
+struct OutputCtx {
+    rx: rtrb::Consumer<f32>,
+    commands: rtrb::Consumer<Command>,
+    mic: MicPath,
+    mixer: Mixer,
+    playback: Arc<Playback>,
+    mono: Box<[f32]>,
+    mic_volume: f32,
+    channels: usize,
+}
+
+impl OutputCtx {
+    fn run<T>(&mut self, data: &mut [T])
+    where
+        T: SizedSample + FromSample<f32>,
+    {
+        while let Ok(cmd) = self.commands.pop() {
+            match cmd {
+                Command::Play {
+                    id,
+                    samples,
+                    volume,
+                } => self.mixer.play(id, samples, volume),
+                Command::Stop(id) => self.mixer.stop(id),
+                Command::StopAll => self.mixer.stop_all(),
+                Command::SoundVolume { id, volume } => self.mixer.set_volume(id, volume),
+                Command::MicVolume(v) => self.mic_volume = v,
+            }
+        }
+        let ch = self.channels;
+        for block in data.chunks_mut(self.mono.len() * ch) {
+            let mono = &mut self.mono[..block.len() / ch];
+            self.mic.process(&mut self.rx, mono, self.mic_volume);
+            self.mixer.mix_into(mono);
+            for (frame, s) in block.chunks_exact_mut(ch).zip(mono.iter()) {
+                frame.fill((*s).to_sample::<T>());
+            }
+        }
+        self.mixer.report(&self.playback);
+    }
+}
+
+macro_rules! by_format {
+    ($fmt:expr, $build:ident, $($args:expr),*) => {
+        match $fmt {
+            SampleFormat::F32 => $build::<f32>($($args),*),
+            SampleFormat::F64 => $build::<f64>($($args),*),
+            SampleFormat::I16 => $build::<i16>($($args),*),
+            SampleFormat::I32 => $build::<i32>($($args),*),
+            SampleFormat::I8 => $build::<i8>($($args),*),
+            SampleFormat::U16 => $build::<u16>($($args),*),
+            SampleFormat::U8 => $build::<u8>($($args),*),
+            f => Err(EngineError::Stream(format!("unsupported sample format {f}"))),
+        }
+    };
+}
+
+fn build_input<T>(
+    dev: &cpal::Device,
+    cfg: StreamConfig,
+    mut ctx: InputCtx,
+) -> Result<cpal::Stream, EngineError>
+where
+    T: SizedSample,
+    f32: FromSample<T>,
+{
+    let stats = ctx.stats.clone();
+    dev.build_input_stream::<T, _, _>(
+        cfg,
+        move |data, _| ctx.run(data),
+        move |_| {
+            stats.stream_errors.fetch_add(1, Ordering::Relaxed);
+        },
+        None,
+    )
+    .map_err(stream_err)
+}
+
+fn build_output<T>(
+    dev: &cpal::Device,
+    cfg: StreamConfig,
+    mut ctx: OutputCtx,
+    stats: Arc<Stats>,
+) -> Result<cpal::Stream, EngineError>
+where
+    T: SizedSample + FromSample<f32>,
+{
+    dev.build_output_stream::<T, _, _>(
+        cfg,
+        move |data, _| ctx.run(data),
+        move |_| {
+            stats.stream_errors.fetch_add(1, Ordering::Relaxed);
+        },
+        None,
+    )
+    .map_err(stream_err)
+}
+
 pub fn start(opts: Options) -> Result<Engine, EngineError> {
     let Options {
         output,
@@ -123,103 +316,74 @@ pub fn start(opts: Options) -> Result<Engine, EngineError> {
             .default_output_device()
             .ok_or_else(|| EngineError::NoOutput("default".into()))?,
     };
-    let err = |e: cpal::Error| EngineError::Stream(e.to_string());
 
-    let in_cfg = input.default_input_config().map_err(err)?.config();
-    let out_cfg = out.default_output_config().map_err(err)?.config();
-    let (in_ch, out_ch) = (in_cfg.channels as usize, out_cfg.channels as usize);
+    let out_def = out.default_output_config().map_err(stream_err)?;
+    let in_def = input.default_input_config().map_err(stream_err)?;
+    let out_sup = choose_config(&out, out_def, Some(48000), false);
+    let in_sup = choose_config(&input, in_def, Some(out_sup.sample_rate()), true);
+    let (in_cfg, out_cfg) = (stream_config(&in_sup), stream_config(&out_sup));
     let (in_rate, out_rate) = (in_cfg.sample_rate, out_cfg.sample_rate);
 
-    let (mut mic_tx, mut mic_rx) = rtrb::RingBuffer::<f32>::new(in_rate as usize);
-    let (cmd_tx, mut cmd_rx) = rtrb::RingBuffer::<Command>::new(256);
+    let stats = Arc::new(Stats::default());
+    let playback = Arc::new(Playback::default());
+    let (mic_tx, mic_rx) = rtrb::RingBuffer::<f32>::new(MicPath::ring_capacity(in_rate));
+    let (cmd_tx, cmd_rx) = rtrb::RingBuffer::<Command>::new(256);
 
-    let input_stream = input
-        .build_input_stream::<f32, _, _>(
-            in_cfg,
-            move |data, _| {
-                let mut peak = 0.0f32;
-                for frame in data.chunks_exact(in_ch) {
-                    let s = frame.iter().sum::<f32>() / in_ch as f32;
-                    peak = peak.max(s.abs());
-                    let _ = mic_tx.push(s);
-                }
-                level.set(peak);
-            },
-            |e| eprintln!("input stream: {e}"),
-            None,
-        )
-        .map_err(err)?;
+    let in_ctx = InputCtx {
+        tx: mic_tx,
+        level,
+        stats: stats.clone(),
+        downmix: Downmix::default(),
+        scratch: vec![0.0; BLOCK * in_cfg.channels as usize].into(),
+        channels: in_cfg.channels as usize,
+    };
+    let out_ctx = OutputCtx {
+        rx: mic_rx,
+        commands: cmd_rx,
+        mic: MicPath::new(in_rate, out_rate, stats.clone()),
+        mixer: Mixer::with_capacity(MAX_VOICES),
+        playback: playback.clone(),
+        mono: vec![0.0; BLOCK].into(),
+        mic_volume,
+        channels: out_cfg.channels as usize,
+    };
 
-    let target = (in_rate / 50) as usize;
-    let step = in_rate as f64 / out_rate as f64;
-    let mut mixer = Mixer::with_capacity(32);
-    let mut mono = Vec::<f32>::with_capacity(8192);
-    let (mut mic_volume, mut pos, mut prev, mut next, mut primed) =
-        (mic_volume, 0.0f64, 0.0f32, 0.0f32, false);
+    let input_stream = by_format!(in_sup.sample_format(), build_input, &input, in_cfg, in_ctx)?;
+    let output_stream = by_format!(
+        out_sup.sample_format(),
+        build_output,
+        &out,
+        out_cfg,
+        out_ctx,
+        stats.clone()
+    )?;
 
-    let output_stream = out
-        .build_output_stream::<f32, _, _>(
-            out_cfg,
-            move |data: &mut [f32], _| {
-                while let Ok(cmd) = cmd_rx.pop() {
-                    match cmd {
-                        Command::Play {
-                            id,
-                            samples,
-                            volume,
-                        } => mixer.play(id, samples, volume),
-                        Command::Stop(id) => mixer.stop(id),
-                        Command::MicVolume(v) => mic_volume = v,
-                    }
-                }
-                if !primed && mic_rx.slots() >= target {
-                    primed = true;
-                }
-                while mic_rx.slots() > target * 4 {
-                    let _ = mic_rx.pop();
-                }
-
-                let frames = data.len() / out_ch;
-                mono.clear();
-                mono.resize(frames, 0.0);
-                if primed {
-                    for m in mono.iter_mut() {
-                        while pos >= 1.0 {
-                            prev = next;
-                            match mic_rx.pop() {
-                                Ok(s) => next = s,
-                                Err(_) => {
-                                    primed = false;
-                                    break;
-                                }
-                            }
-                            pos -= 1.0;
-                        }
-                        *m = (prev + (next - prev) * pos as f32) * mic_volume;
-                        pos += step;
-                    }
-                }
-                mixer.mix_into(&mut mono);
-                for (frame, s) in data.chunks_exact_mut(out_ch).zip(&mono) {
-                    frame.fill(*s);
-                }
-            },
-            |e| eprintln!("output stream: {e}"),
-            None,
-        )
-        .map_err(err)?;
-
-    input_stream
-        .play()
-        .map_err(|e| EngineError::Stream(e.to_string()))?;
-    output_stream
-        .play()
-        .map_err(|e| EngineError::Stream(e.to_string()))?;
+    input_stream.play().map_err(stream_err)?;
+    output_stream.play().map_err(stream_err)?;
     Ok(Engine {
         input_name: name(&input),
         _input: input_stream,
         _output: output_stream,
         commands: cmd_tx,
+        input_rate: in_rate,
         output_rate: out_rate,
+        stats,
+        playback,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use cpal::Sample;
+
+    #[test]
+    fn converts_integer_formats_to_full_scale() {
+        assert_eq!((i16::MIN).to_sample::<f32>(), -1.0);
+        assert!(((i16::MAX).to_sample::<f32>() - 1.0).abs() < 1e-4);
+        assert_eq!((i32::MIN).to_sample::<f32>(), -1.0);
+        assert_eq!((u16::MIN).to_sample::<f32>(), -1.0);
+        assert!((u16::MAX / 2 + 1).to_sample::<f32>().abs() < 1e-4);
+        assert_eq!((-1.0f32).to_sample::<i16>(), i16::MIN);
+        assert_eq!((0.0f32).to_sample::<u8>(), 128);
+    }
 }

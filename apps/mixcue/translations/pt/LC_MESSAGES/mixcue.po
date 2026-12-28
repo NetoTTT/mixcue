@@ -113,3 +113,24 @@ msgstr "Sons"
 
 msgid "Audio"
 msgstr "Áudio"
+
+msgid "could not open the file ({})"
+msgstr "não foi possível abrir o arquivo ({})"
+
+msgid "the file is too large"
+msgstr "o arquivo é grande demais"
+
+msgid "sounds can be at most {} minutes long"
+msgstr "os sons podem ter no máximo {} minutos"
+
+msgid "this format is not supported"
+msgstr "este formato não é suportado"
+
+msgid "the file is damaged ({})"
+msgstr "o arquivo está danificado ({})"
+
+msgid "Sounds can only play while the audio is running."
+msgstr "Os sons só tocam enquanto o áudio está funcionando."
+
+msgid "Could not play {}: {}"
+msgstr "Não foi possível tocar {}: {}"
