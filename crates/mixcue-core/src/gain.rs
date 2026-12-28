@@ -47,13 +47,19 @@ fn coef(rate: f32, secs: f32) -> f32 {
 }
 
 /// Speech AGC: a fast-rise/slow-fall RMS envelope drives a gain that drops fast when the voice
-/// gets loud and rises slowly when it is quiet. The gain freezes while the level is below the
-/// gate so room noise is not pumped up during silence.
+/// gets loud and rises slowly when it is quiet. Boost only happens while the level is above an
+/// absolute gate and well above a tracked noise floor, after a short hold, so silence and steady
+/// room noise are not pumped up.
 pub struct Agc {
     target_db: f32,
     max_db: f32,
     min_db: f32,
     gate_db: f32,
+    floor_db: f32,
+    floor_rise: f32,
+    floor_margin: f32,
+    hold: u32,
+    hold_blocks: u32,
     env: f32,
     env_rise: f32,
     env_fall: f32,
@@ -62,6 +68,7 @@ pub struct Agc {
     cut: f32,
     gain: f32,
     gain_target: f32,
+    smooth: f32,
     count: usize,
     block: usize,
     acc: f32,
@@ -73,9 +80,14 @@ impl Agc {
         let blocks = rate as f32 / block as f32;
         Self {
             target_db: -18.0,
-            max_db: 30.0,
+            max_db: 24.0,
             min_db: -12.0,
-            gate_db: -55.0,
+            gate_db: -65.0,
+            floor_db: 0.0,
+            floor_rise: 3.0 / blocks,
+            floor_margin: 12.0,
+            hold: 0,
+            hold_blocks: (blocks * 0.08) as u32,
             env: 0.0,
             env_rise: coef(blocks, 0.02),
             env_fall: coef(blocks, 0.3),
@@ -84,6 +96,7 @@ impl Agc {
             cut: coef(blocks, 0.03),
             gain: 1.0,
             gain_target: 1.0,
+            smooth: coef(rate as f32, 0.002),
             count: 0,
             block,
             acc: 0.0,
@@ -99,6 +112,8 @@ impl Agc {
         self.gain_db = 0.0;
         self.gain = 1.0;
         self.gain_target = 1.0;
+        self.floor_db = 0.0;
+        self.hold = 0;
         self.count = 0;
         self.acc = 0.0;
     }
@@ -110,11 +125,22 @@ impl Agc {
             self.env_fall
         };
         self.env += k * (ms - self.env);
+        if self.env < 1e-15 {
+            self.env = 0.0;
+        }
+        let block_db = 10.0 * ms.max(1e-12).log10();
+        if block_db < self.floor_db {
+            self.floor_db = block_db.max(-100.0);
+        } else {
+            self.floor_db += self.floor_rise;
+        }
         let level = 10.0 * self.env.max(1e-12).log10();
+        let speech = block_db >= self.gate_db && block_db >= self.floor_db + self.floor_margin;
+        self.hold = if speech { self.hold + 1 } else { 0 };
         let want = (self.target_db - level).clamp(self.min_db, self.max_db);
         if want < self.gain_db {
             self.gain_db += self.cut * (want - self.gain_db);
-        } else if level >= self.gate_db {
+        } else if self.hold >= self.hold_blocks {
             self.gain_db += self.boost * (want - self.gain_db);
         }
         self.gain_target = 10f32.powf(self.gain_db / 20.0);
@@ -129,7 +155,7 @@ impl Agc {
                 self.acc = 0.0;
                 self.count = 0;
             }
-            self.gain += (self.gain_target - self.gain) * 0.01;
+            self.gain += (self.gain_target - self.gain) * self.smooth;
             *s *= self.gain;
         }
     }
@@ -152,7 +178,7 @@ impl Limiter {
         Self {
             ceiling_db,
             knee_db,
-            knee_start: db_to_lin(ceiling_db - knee_db),
+            knee_start: db_to_lin(ceiling_db - knee_db / 2.0),
             env: 0.0,
             release: coef(rate as f32, 0.1),
         }
@@ -164,8 +190,8 @@ impl Limiter {
 
     fn gain_for(&self, env: f32) -> f32 {
         let l = lin_to_db(env);
-        let start = self.ceiling_db - self.knee_db;
-        let out = if l >= self.ceiling_db {
+        let start = self.ceiling_db - self.knee_db / 2.0;
+        let out = if l >= self.ceiling_db + self.knee_db / 2.0 {
             self.ceiling_db
         } else {
             let x = l - start;
@@ -181,6 +207,9 @@ impl Limiter {
                 self.env = a;
             } else {
                 self.env += self.release * (a - self.env);
+                if self.env < 1e-15 {
+                    self.env = 0.0;
+                }
             }
             if self.env > self.knee_start {
                 *s *= self.gain_for(self.env);
@@ -192,8 +221,8 @@ impl Limiter {
 const QUIET: f32 = 0.0178;
 const ACTIVE: f32 = 0.001;
 
-/// Flags a mic whose peaks stay below about -35 dBFS: after 10 s of activity or 20 s overall.
-/// Fires at most once.
+/// Flags a mic whose peaks stay below about -35 dBFS: after 10 s of activity, or 20 s overall
+/// once some activity was seen. Fires at most once.
 #[derive(Default)]
 pub struct QuietWatch {
     active: f32,
@@ -216,7 +245,7 @@ impl QuietWatch {
         if peak > ACTIVE {
             self.active += dt;
         }
-        if self.active >= 10.0 || self.total >= 20.0 {
+        if self.active >= 10.0 || (self.active >= 1.0 && self.total >= 20.0) {
             self.fired = true;
             return true;
         }
@@ -258,14 +287,18 @@ mod tests {
         let mut buf = [0.0f32; 480];
         let mut n = 0usize;
         for _ in 0..500 {
+            let on = (n / 480) % 60 < 45;
             for b in buf.iter_mut() {
-                *b = amp * (2.0 * PI * 300.0 * n as f32 / rate as f32).sin();
+                let a = if on { amp } else { amp * 0.003 };
+                *b = a * (2.0 * PI * 300.0 * n as f32 / rate as f32).sin();
                 n += 1;
             }
             agc.process(&mut buf);
-            out.extend_from_slice(&buf);
+            if on {
+                out.extend_from_slice(&buf);
+            }
         }
-        let tail = rms_db(&out[out.len() - 24000..]);
+        let tail = rms_db(&out[out.len() - 9600..]);
         assert!((tail + 18.0).abs() < 2.0, "tail {tail} dB");
     }
 
@@ -337,6 +370,47 @@ mod tests {
         for _ in 0..200 {
             assert!(!w.update(0.005, 0.25, false));
             assert!(!w.update(0.1, 0.25, true));
+        }
+    }
+
+    #[test]
+    fn agc_does_not_pump_room_noise() {
+        let rate = 48000;
+        let mut agc = Agc::new(rate);
+        let mut seed = 7u32;
+        let amp = db_to_lin(-48.0) * 1.7;
+        let mut buf = [0.0f32; 480];
+        for _ in 0..1500 {
+            for b in buf.iter_mut() {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                *b = amp * ((seed >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0);
+            }
+            agc.process(&mut buf);
+        }
+        assert!(agc.gain_db() < 6.0, "room noise gain {}", agc.gain_db());
+    }
+
+    #[test]
+    fn limiter_curve_is_continuous_and_monotonic() {
+        let lim = Limiter::new(48000);
+        let mut db = -12.0f32;
+        let mut prev = db_to_lin(db) * lim.gain_for(db_to_lin(db));
+        while db < 6.0 {
+            let x = db_to_lin(db);
+            let y = x * lim.gain_for(x);
+            assert!(y >= prev - 1e-6, "not monotonic at {db}");
+            assert!(y <= lim.ceiling() + 1e-5, "over ceiling at {db}");
+            assert!(y - prev < 0.01, "jump at {db}");
+            prev = y;
+            db += 0.01;
+        }
+    }
+
+    #[test]
+    fn quiet_watch_ignores_silence() {
+        let mut w = QuietWatch::default();
+        for _ in 0..400 {
+            assert!(!w.update(0.0005, 0.25, true));
         }
     }
 }

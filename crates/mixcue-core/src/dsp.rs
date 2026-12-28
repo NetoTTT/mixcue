@@ -230,6 +230,8 @@ pub struct MicPath {
     stable: f64,
     gain: f32,
     gain_step: f32,
+    volume: f32,
+    volume_k: f32,
     last: f32,
     stats: Arc<Stats>,
 }
@@ -250,6 +252,8 @@ impl MicPath {
             stable: 0.0,
             gain: 0.0,
             gain_step: 1.0 / (out_rate as f32 * 0.005),
+            volume: f32::NAN,
+            volume_k: 1.0 - (-1.0 / (out_rate as f32 * 0.01)).exp(),
             last: 0.0,
             stats,
         }
@@ -299,8 +303,12 @@ impl MicPath {
             }
             self.control(fill, out.len());
         }
+        if self.volume.is_nan() {
+            self.volume = volume;
+        }
         let step = self.rs.base_step() * (1.0 + self.adjust);
         for o in out.iter_mut() {
+            self.volume += self.volume_k * (volume - self.volume);
             let want = if self.primed && !self.skip { 1.0 } else { 0.0 };
             if self.gain < want {
                 self.gain = (self.gain + self.gain_step).min(1.0);
@@ -347,7 +355,7 @@ impl MicPath {
                 self.target = (self.target * 1.25).min(self.base_target * 4.0);
                 self.stable = 0.0;
             }
-            *o = s * self.gain * volume;
+            *o = s * self.gain * self.volume;
         }
     }
 }
