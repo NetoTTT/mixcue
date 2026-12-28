@@ -9,9 +9,7 @@ const SOURCE: &str = "mixcue_mic";
 
 fn pactl(args: &[&str]) -> Option<String> {
     let out = Command::new("pactl").args(args).output().ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 fn has(kind: &str, name: &str) -> bool {
@@ -25,43 +23,25 @@ pub fn ensure_virtual_mic() -> VirtualMic {
     }
     if !has("sinks", SINK) {
         let props = format!("sink_name={SINK}");
-        pactl(&[
-            "load-module",
-            "module-null-sink",
-            &props,
-            "sink_properties=device.description=MixCue-Sink",
-        ]);
+        pactl(&["load-module", "module-null-sink", &props, "sink_properties=device.description=MixCue-Sink"]);
     }
     if !has("sources", SOURCE) {
         let master = format!("master={SINK}.monitor");
         let name = format!("source_name={SOURCE}");
-        pactl(&[
-            "load-module",
-            "module-remap-source",
-            &master,
-            &name,
-            "source_properties=device.description=MixCue-Mic",
-        ]);
+        pactl(&["load-module", "module-remap-source", &master, &name, "source_properties=device.description=MixCue-Mic"]);
     }
     if has("sinks", SINK) && has("sources", SOURCE) {
         // libpulse reads this when cpal opens "default", so MixCue's output lands in the sink.
         std::env::set_var("PULSE_SINK", SINK);
         pin_real_source(None);
-        VirtualMic::Ready {
-            source: "MixCue-Mic".into(),
-            output: None,
-            exclude_inputs: Vec::new(),
-            moved_output: None,
-        }
+        VirtualMic::Ready { source: "MixCue-Mic".into(), output: None, exclude_inputs: Vec::new(), moved_output: None }
     } else {
         VirtualMic::Missing { installable: false }
     }
 }
 
 fn default_source() -> Option<String> {
-    pactl(&["get-default-source"])
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    pactl(&["get-default-source"]).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
 fn real_sources() -> Vec<String> {
@@ -80,21 +60,14 @@ fn pin_real_source(preferred: Option<&str>) {
     let real = real_sources();
     let current = default_source().filter(|c| real.iter().any(|r| r == c));
     if let Some(s) = current
-        .or_else(|| {
-            preferred
-                .filter(|p| real.iter().any(|r| r == p))
-                .map(String::from)
-        })
+        .or_else(|| preferred.filter(|p| real.iter().any(|r| r == p)).map(String::from))
         .or_else(|| real.into_iter().next())
     {
         std::env::set_var("PULSE_SOURCE", s);
     }
 }
 
-pub fn set_virtual_mic_default(
-    enable: bool,
-    previous: Option<&str>,
-) -> Result<Option<String>, String> {
+pub fn set_virtual_mic_default(enable: bool, previous: Option<&str>) -> Result<Option<String>, String> {
     if enable {
         if !has("sources", SOURCE) {
             return Err("virtual microphone not found".into());
@@ -123,13 +96,8 @@ pub fn vendor() -> Option<Vendor> {
 }
 
 pub fn release_virtual_mic() {
-    let Some(mods) = pactl(&["list", "short", "modules"]) else {
-        return;
-    };
-    for l in mods
-        .lines()
-        .filter(|l| l.contains(SINK) || l.contains(SOURCE))
-    {
+    let Some(mods) = pactl(&["list", "short", "modules"]) else { return };
+    for l in mods.lines().filter(|l| l.contains(SINK) || l.contains(SOURCE)) {
         if let Some(id) = l.split('\t').next() {
             pactl(&["unload-module", id]);
         }

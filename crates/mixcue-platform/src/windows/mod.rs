@@ -21,29 +21,19 @@ fn first_real(flow: Flow) -> Option<Endpoint> {
 /// If the default output is the cable, nothing the user plays would be heard; move it to a real device.
 fn protect_output() -> Option<String> {
     let all = endpoints::list(Flow::Render);
-    let on_cable = |id: &Option<String>| {
-        id.as_ref()
-            .is_some_and(|id| all.iter().any(|e| &e.id == id && is_virtual(e)))
-    };
+    let on_cable = |id: &Option<String>| id.as_ref().is_some_and(|id| all.iter().any(|e| &e.id == id && is_virtual(e)));
     let (console, comm) = endpoints::defaults(Flow::Render);
     let (fix_console, fix_comm) = (on_cable(&console), on_cable(&comm));
     if !fix_console && !fix_comm {
         return None;
     }
     let real = all.iter().find(|e| !is_virtual(e))?;
-    endpoints::set_defaults(
-        fix_console.then_some(real.id.as_str()),
-        fix_comm.then_some(real.id.as_str()),
-    )
-    .ok()?;
+    endpoints::set_defaults(fix_console.then_some(real.id.as_str()), fix_comm.then_some(real.id.as_str())).ok()?;
     Some(real.name.clone())
 }
 
 fn cable(flow: Flow) -> Option<Endpoint> {
-    let mut found: Vec<Endpoint> = endpoints::list(flow)
-        .into_iter()
-        .filter(|e| e.driver == DRIVER && !e.name.contains("16"))
-        .collect();
+    let mut found: Vec<Endpoint> = endpoints::list(flow).into_iter().filter(|e| e.driver == DRIVER && !e.name.contains("16")).collect();
     found.sort_by_key(|e| e.name.is_empty());
     found.into_iter().next()
 }
@@ -54,43 +44,23 @@ fn detect() -> Option<VirtualMic> {
     if !source.name.starts_with(MIC_NAME) && endpoints::rename(&source.id, MIC_NAME) {
         source = cable(Flow::Capture).unwrap_or(source);
     }
-    let mut exclude_inputs: Vec<String> = endpoints::list(Flow::Capture)
-        .into_iter()
-        .filter(is_virtual)
-        .map(|e| e.name)
-        .collect();
+    let mut exclude_inputs: Vec<String> = endpoints::list(Flow::Capture).into_iter().filter(is_virtual).map(|e| e.name).collect();
     if !exclude_inputs.contains(&source.name) {
         exclude_inputs.push(source.name.clone());
     }
-    Some(VirtualMic::Ready {
-        exclude_inputs,
-        source: source.name,
-        output: Some(sink.name),
-        moved_output: None,
-    })
+    Some(VirtualMic::Ready { exclude_inputs, source: source.name, output: Some(sink.name), moved_output: None })
 }
 
 pub fn ensure_virtual_mic() -> VirtualMic {
     match detect() {
-        Some(VirtualMic::Ready {
-            source,
-            output,
-            exclude_inputs,
-            ..
-        }) => VirtualMic::Ready {
-            source,
-            output,
-            exclude_inputs,
-            moved_output: protect_output(),
-        },
+        Some(VirtualMic::Ready { source, output, exclude_inputs, .. }) => {
+            VirtualMic::Ready { source, output, exclude_inputs, moved_output: protect_output() }
+        }
         _ => VirtualMic::Missing { installable: true },
     }
 }
 
-pub fn set_virtual_mic_default(
-    enable: bool,
-    previous: Option<&str>,
-) -> Result<Option<String>, String> {
+pub fn set_virtual_mic_default(enable: bool, previous: Option<&str>) -> Result<Option<String>, String> {
     let mics = endpoints::list(Flow::Capture);
     if enable {
         let cable = cable(Flow::Capture).ok_or("virtual microphone not found")?;
