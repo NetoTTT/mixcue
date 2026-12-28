@@ -1,15 +1,16 @@
 import "fonts/Inter.ttf";
 import "fonts/IBMPlexMono-Regular.ttf";
 import "fonts/IBMPlexMono-Medium.ttf";
-import { Theme, MicState, TriggerMode, SoundItem, SoundList } from "theme.slint";
-import { Button } from "components/controls.slint";
+import { Theme, MicState, TriggerMode, SoundItem, SoundList, FolderItem, PickItem, Source } from "theme.slint";
+import { Button, IconButton, TextField } from "components/controls.slint";
 import { Banner } from "components/banner.slint";
 import { Sidebar } from "components/sidebar.slint";
-import { SoundRow, EmptyState } from "components/sounds.slint";
+import { SoundRow, SoundTile, EmptyState } from "components/sounds.slint";
+import { ListEditor, ConfirmDialog } from "components/modal.slint";
 import { Dock } from "components/dock.slint";
 import { SettingsView } from "components/settings.slint";
 
-export { MicState, TriggerMode, SoundItem, SoundList }
+export { MicState, TriggerMode, SoundItem, SoundList, FolderItem, PickItem, Source }
 
 export component AppWindow inherits Window {
     title: "MixCue";
@@ -36,8 +37,26 @@ export component AppWindow inherits Window {
 
     in property <[SoundItem]> sounds;
     in property <[SoundList]> lists;
+    in property <[FolderItem]> folders;
     in property <int> total-sounds;
-    in property <int> selected-list: -1;
+    in property <Source> source;
+    in property <int> selected-id: -1;
+    in property <string> view-title;
+    in-out property <bool> grid-view;
+    in-out property <string> search;
+    property <int> search-focus;
+
+    in-out property <bool> editor-open;
+    in property <bool> editor-editing;
+    in-out property <string> editor-name;
+    in-out property <string> editor-search;
+    in property <[PickItem]> editor-items;
+    in property <int> editor-count;
+    in property <int> editor-focus;
+
+    in-out property <bool> confirm-open;
+    in property <string> confirm-text;
+    in property <string> confirm-action;
 
     in property <[string]> mics;
     in property <int> mic-index: -1;
@@ -58,11 +77,23 @@ export component AppWindow inherits Window {
     callback stop(int);
     callback stop-all();
     callback add-files();
+    callback add-folder();
+    callback remove-sound(int);
+    callback remove-folder(int);
+    callback search-changed(string);
+    callback view-changed(bool);
+    callback edit-list(int);
+    callback editor-search-changed(string);
+    callback editor-toggle(int);
+    callback editor-set-all(bool);
+    callback editor-save(string);
+    callback editor-delete();
+    callback confirm-accepted();
     callback set-hotkey(int);
     callback set-volume(int, float);
     callback set-mode(int, TriggerMode);
     callback new-list();
-    callback select-list(int);
+    callback select-source(Source, int);
     callback mic-selected(int);
     callback mic-volume-changed(float);
     callback hear-myself-toggled(bool);
@@ -70,135 +101,260 @@ export component AppWindow inherits Window {
     callback auto-gain-toggled(bool);
     callback language-selected(int);
 
-    VerticalLayout {
-        HorizontalLayout {
-            vertical-stretch: 1;
-            Sidebar {
-                lists: root.lists;
-                total: root.total-sounds;
-                selected-list: root.selected-list;
-                settings-open: root.settings-open;
-                select-list(id) => { root.settings-open = false; root.select-list(id); }
-                new-list => { root.new-list(); }
-                open-settings => { root.settings-open = true; }
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.modifiers.control && (event.text == "f" || event.text == "F" || event.text == "\u{6}") && !root.editor-open && !root.confirm-open {
+                root.settings-open = false;
+                root.search-focus += 1;
+                return accept;
             }
-            VerticalLayout {
-                horizontal-stretch: 1;
-                padding: Theme.s4;
-                spacing: Theme.s3;
-
-                if root.mic-state == MicState.missing: Banner {
-                    text: @tr("MixCue needs a virtual microphone. It uses {}, free software by VB-Audio, downloaded from their official site.", root.vendor-name);
-                    action: @tr("Install");
-                    secondary: @tr("About VB-Cable");
-                    action-clicked => { root.install-mic(); }
-                    secondary-clicked => { root.open-vendor(); }
+            if event.text == Key.Escape {
+                if root.confirm-open {
+                    root.confirm-open = false;
+                    return accept;
                 }
-                if root.mic-state == MicState.installing: Banner {
-                    text: root.status == "" ? @tr("Installing…") : root.status;
-                    action: @tr("Install");
-                    action-enabled: false;
+                if root.editor-open {
+                    root.editor-open = false;
+                    return accept;
                 }
-                if root.mic-state == MicState.unsupported: Banner {
-                    tone: Theme.error-soft;
-                    text: @tr("Could not create the virtual microphone on this system.");
+            }
+            return reject;
+        }
+        VerticalLayout {
+            HorizontalLayout {
+                vertical-stretch: 1;
+                Sidebar {
+                    lists: root.lists;
+                    folders: root.folders;
+                    total: root.total-sounds;
+                    source: root.source;
+                    selected-id: root.selected-id;
+                    settings-open: root.settings-open;
+                    select-source(s, id) => { root.settings-open = false; root.select-source(s, id); }
+                    new-list => { root.new-list(); }
+                    edit-list(id) => { root.edit-list(id); }
+                    remove-folder(id) => { root.remove-folder(id); }
+                    open-settings => { root.settings-open = true; }
                 }
-                if root.mic-state != MicState.installing && root.status != "": Banner {
-                    tone: Theme.error-soft;
-                    text: root.status;
-                }
-                if root.mic-state == MicState.ready && root.rename-offer: Banner {
-                    text: @tr("Apps like Discord list the virtual mic as \"VB-Audio Virtual Cable\". Rename it to \"MixCue Input (VBC)\"? Windows will ask for administrator permission once.");
-                    action: @tr("Rename device");
-                    action-enabled: !root.renaming;
-                    dismissible: true;
-                    action-clicked => { root.rename-mic(); }
-                    dismissed => { root.rename-dismissed(); }
-                }
-                if root.notice != "": Banner {
-                    text: root.notice;
-                    dismissible: true;
-                    dismissed => { root.notice = ""; }
-                }
-
-                if root.settings-open: SettingsView {
-                    vertical-stretch: 1;
-                    mic-state: root.mic-state;
-                    mic-name: root.mic-name;
-                    renamable: root.renamable;
-                    renaming: root.renaming;
-                    auto-gain: root.auto-gain;
-                    hear-myself: root.hear-myself;
-                    outputs: root.outputs;
-                    output-index: root.output-index;
-                    default-mic: root.default-mic;
-                    language-index: root.language-index;
-                    close => { root.settings-open = false; }
-                    install-mic => { root.install-mic(); }
-                    rename-mic => { root.rename-mic(); }
-                    auto-gain-toggled(on) => { root.auto-gain = on; root.auto-gain-toggled(on); }
-                    output-selected(i) => { root.output-selected(i); }
-                    hear-myself-toggled(on) => { root.hear-myself = on; root.hear-myself-toggled(on); }
-                    default-mic-toggled(on) => { root.default-mic = on; root.default-mic-toggled(on); }
-                    language-selected(i) => { root.language-selected(i); }
-                }
-
-                if !root.settings-open: HorizontalLayout {
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    padding: Theme.s4;
                     spacing: Theme.s3;
-                    Text {
-                        text: @tr("Sounds");
-                        color: Theme.ink;
-                        font-size: Theme.type-display;
-                        font-weight: 700;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
+
+                    if root.mic-state == MicState.missing: Banner {
+                        text: @tr("MixCue needs a virtual microphone. It uses {}, free software by VB-Audio, downloaded from their official site.", root.vendor-name);
+                        action: @tr("Install");
+                        secondary: @tr("About VB-Cable");
+                        action-clicked => { root.install-mic(); }
+                        secondary-clicked => { root.open-vendor(); }
                     }
-                    if root.sounds.length > 0: VerticalLayout {
-                        alignment: center;
-                        Button {
-                            text: @tr("Add sounds");
-                            clicked => { root.add-files(); }
+                    if root.mic-state == MicState.installing: Banner {
+                        text: root.status == "" ? @tr("Installing…") : root.status;
+                        action: @tr("Install");
+                        action-enabled: false;
+                    }
+                    if root.mic-state == MicState.unsupported: Banner {
+                        tone: Theme.error-soft;
+                        text: @tr("Could not create the virtual microphone on this system.");
+                    }
+                    if root.mic-state != MicState.installing && root.status != "": Banner {
+                        tone: Theme.error-soft;
+                        text: root.status;
+                    }
+                    if root.mic-state == MicState.ready && root.rename-offer: Banner {
+                        text: @tr("Apps like Discord list the virtual mic as \"VB-Audio Virtual Cable\". Rename it to \"MixCue Input (VBC)\"? Windows will ask for administrator permission once.");
+                        action: @tr("Rename device");
+                        action-enabled: !root.renaming;
+                        dismissible: true;
+                        action-clicked => { root.rename-mic(); }
+                        dismissed => { root.rename-dismissed(); }
+                    }
+                    if root.notice != "": Banner {
+                        text: root.notice;
+                        dismissible: true;
+                        dismissed => { root.notice = ""; }
+                    }
+
+                    if root.settings-open: SettingsView {
+                        vertical-stretch: 1;
+                        mic-state: root.mic-state;
+                        mic-name: root.mic-name;
+                        renamable: root.renamable;
+                        renaming: root.renaming;
+                        auto-gain: root.auto-gain;
+                        hear-myself: root.hear-myself;
+                        outputs: root.outputs;
+                        output-index: root.output-index;
+                        default-mic: root.default-mic;
+                        language-index: root.language-index;
+                        close => { root.settings-open = false; }
+                        install-mic => { root.install-mic(); }
+                        rename-mic => { root.rename-mic(); }
+                        auto-gain-toggled(on) => { root.auto-gain = on; root.auto-gain-toggled(on); }
+                        output-selected(i) => { root.output-selected(i); }
+                        hear-myself-toggled(on) => { root.hear-myself = on; root.hear-myself-toggled(on); }
+                        default-mic-toggled(on) => { root.default-mic = on; root.default-mic-toggled(on); }
+                        language-selected(i) => { root.language-selected(i); }
+                    }
+
+                    if !root.settings-open: HorizontalLayout {
+                        spacing: Theme.s2;
+                        Text {
+                            text: root.view-title;
+                            color: Theme.ink;
+                            font-size: Theme.type-display;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        if root.source == Source.list: VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: @tr("Edit list");
+                                icon: @image-url("assets/icons/edit.svg");
+                                clicked => { root.edit-list(root.selected-id); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: @tr("Add sound");
+                                icon: @image-url("assets/icons/add-sound.svg");
+                                clicked => { root.add-files(); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: @tr("Add folder");
+                                icon: @image-url("assets/icons/folder.svg");
+                                clicked => { root.add-folder(); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 64px;
+                                height: 32px;
+                                border-radius: Theme.r-md;
+                                background: Theme.paper-deep;
+                                HorizontalLayout {
+                                    padding: 1px;
+                                    IconButton {
+                                        icon: @image-url("assets/icons/list.svg");
+                                        active: !root.grid-view;
+                                        clicked => { root.grid-view = false; root.view-changed(false); }
+                                    }
+                                    IconButton {
+                                        icon: @image-url("assets/icons/grid.svg");
+                                        active: root.grid-view;
+                                        clicked => { root.grid-view = true; root.view-changed(true); }
+                                    }
+                                }
+                            }
                         }
                     }
-                }
 
-                if !root.settings-open: Rectangle {
-                    vertical-stretch: 1;
-                    background: Theme.panel;
-                    border-radius: Theme.r-lg;
-                    border-width: 1px;
-                    border-color: Theme.line;
-                    clip: true;
-                    if root.sounds.length == 0: EmptyState {
-                        add-files => { root.add-files(); }
+                    if !root.settings-open && root.total-sounds > 0: TextField {
+                        text <=> root.search;
+                        icon: @image-url("assets/icons/search.svg");
+                        placeholder: @tr("Search sounds (Ctrl+F)");
+                        focus-tick: root.search-focus;
+                        edited(t) => { root.search-changed(t); }
                     }
-                    if root.sounds.length > 0: Flickable {
-                        content-height: list.preferred-height;
-                        list := VerticalLayout {
-                            alignment: start;
-                            for sound in root.sounds: SoundRow {
+
+                    if !root.settings-open: Rectangle {
+                        vertical-stretch: 1;
+                        background: Theme.panel;
+                        border-radius: Theme.r-lg;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        clip: true;
+                        if root.sounds.length == 0: EmptyState {
+                            actions: root.total-sounds == 0;
+                            title: root.search != "" ? @tr("Nothing found")
+                                : root.total-sounds == 0 ? @tr("No sounds yet")
+                                : root.source == Source.list ? @tr("This list is empty")
+                                : @tr("No sounds here");
+                            body: root.search != "" ? @tr("No sounds match your search.")
+                                : root.total-sounds == 0 ? @tr("Add audio files or a whole folder from your computer.")
+                                : root.source == Source.list ? @tr("Use Edit list to pick its sounds.")
+                                : @tr("This folder has no supported audio files.");
+                            add-files => { root.add-files(); }
+                            add-folder => { root.add-folder(); }
+                        }
+                        if root.sounds.length > 0 && !root.grid-view: Flickable {
+                            content-height: list.preferred-height;
+                            list := VerticalLayout {
+                                alignment: start;
+                                for sound in root.sounds: SoundRow {
+                                    sound: sound;
+                                    play(id) => { root.play(id); }
+                                    stop(id) => { root.stop(id); }
+                                    set-hotkey(id) => { root.set-hotkey(id); }
+                                    set-volume(id, v) => { root.set-volume(id, v); }
+                                    set-mode(id, m) => { root.set-mode(id, m); }
+                                    remove(id) => { root.remove-sound(id); }
+                                }
+                            }
+                        }
+                        if root.sounds.length > 0 && root.grid-view: grid := Flickable {
+                            property <length> gap: 10px;
+                            property <length> tile-h: 112px;
+                            property <int> cols: Math.max(1, Math.floor((self.width - 2 * Theme.s3 + self.gap) / (140px + self.gap)));
+                            property <length> tile-w: (self.width - 2 * Theme.s3 - (self.cols - 1) * self.gap) / self.cols;
+                            content-height: Math.ceil(root.sounds.length / self.cols) * (self.tile-h + self.gap) - self.gap + 2 * Theme.s3;
+                            for sound[i] in root.sounds: SoundTile {
+                                x: Theme.s3 + Math.mod(i, grid.cols) * (grid.tile-w + grid.gap);
+                                y: Theme.s3 + Math.floor(i / grid.cols) * (grid.tile-h + grid.gap);
+                                width: grid.tile-w;
+                                height: grid.tile-h;
                                 sound: sound;
                                 play(id) => { root.play(id); }
                                 stop(id) => { root.stop(id); }
                                 set-hotkey(id) => { root.set-hotkey(id); }
-                                set-volume(id, v) => { root.set-volume(id, v); }
                                 set-mode(id, m) => { root.set-mode(id, m); }
+                                remove(id) => { root.remove-sound(id); }
                             }
                         }
                     }
                 }
             }
-        }
 
-        Dock {
-            mics: root.mics;
-            mic-index: root.mic-index;
-            mic-volume: root.mic-volume;
-            mic-gain-text: root.mic-gain-text;
-            mic-level: root.mic-level;
-            mic-selected(i) => { root.mic-selected(i); }
-            mic-volume-changed(v) => { root.mic-volume = v; root.mic-volume-changed(v); }
-            stop-all => { root.stop-all(); }
+            Dock {
+                mics: root.mics;
+                mic-index: root.mic-index;
+                mic-volume: root.mic-volume;
+                mic-gain-text: root.mic-gain-text;
+                mic-level: root.mic-level;
+                mic-selected(i) => { root.mic-selected(i); }
+                mic-volume-changed(v) => { root.mic-volume = v; root.mic-volume-changed(v); }
+                stop-all => { root.stop-all(); }
+            }
         }
+    }
+
+    if root.editor-open: ListEditor {
+        editing: root.editor-editing;
+        name <=> root.editor-name;
+        search <=> root.editor-search;
+        items: root.editor-items;
+        count: root.editor-count;
+        focus-tick: root.editor-focus;
+        search-changed(t) => { root.editor-search-changed(t); }
+        toggle(id) => { root.editor-toggle(id); }
+        set-all(on) => { root.editor-set-all(on); }
+        save(name) => { root.editor-save(name); }
+        cancel => { root.editor-open = false; }
+        delete => { root.editor-delete(); }
+    }
+
+    if root.confirm-open: ConfirmDialog {
+        text: root.confirm-text;
+        action: root.confirm-action;
+        accepted => { root.confirm-open = false; root.confirm-accepted(); }
+        cancelled => { root.confirm-open = false; }
     }
 }

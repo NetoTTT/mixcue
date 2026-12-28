@@ -1,0 +1,188 @@
+import { Theme, PickItem } from "../theme.slint";
+import { Button, TextField, Checkbox } from "controls.slint";
+
+component Scrim inherits Rectangle {
+    background: #20231f59;
+    TouchArea {}
+    @children
+}
+
+component Panel inherits Rectangle {
+    background: Theme.panel;
+    border-radius: Theme.r-lg;
+    border-width: 1px;
+    border-color: Theme.line-strong;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: #00000033;
+    @children
+}
+
+component LinkButton inherits Text {
+    callback clicked;
+    color: touch.has-hover ? Theme.ink : Theme.muted;
+    font-size: Theme.type-body;
+    font-weight: 600;
+    vertical-alignment: center;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ListEditor inherits Scrim {
+    in property <bool> editing;
+    in-out property <string> name;
+    in-out property <string> search;
+    in property <[PickItem]> items;
+    in property <int> count;
+    in property <int> focus-tick;
+    callback search-changed(string);
+    callback toggle(int);
+    callback set-all(bool);
+    callback save(string);
+    callback cancel();
+    callback delete();
+    Panel {
+        width: min(440px, root.width - 40px);
+        height: min(480px, root.height - 40px);
+        VerticalLayout {
+            padding: Theme.s4;
+            spacing: Theme.s3;
+            Text {
+                text: root.editing ? @tr("Edit list") : @tr("New list");
+                color: Theme.ink;
+                font-size: Theme.type-title;
+                font-weight: 700;
+            }
+            TextField {
+                text <=> root.name;
+                placeholder: @tr("List name");
+                focus-tick: root.focus-tick;
+                accepted => {
+                    if root.name != "" { root.save(root.name); }
+                }
+            }
+            TextField {
+                text <=> root.search;
+                icon: @image-url("../assets/icons/search.svg");
+                placeholder: @tr("Search sounds");
+                edited(t) => { root.search-changed(t); }
+            }
+            HorizontalLayout {
+                spacing: Theme.s3;
+                Text {
+                    text: @tr("{} selected", root.count);
+                    color: Theme.muted;
+                    font-family: Theme.mono;
+                    font-size: Theme.type-caption;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                LinkButton {
+                    text: @tr("Select all");
+                    clicked => { root.set-all(true); }
+                }
+                LinkButton {
+                    text: @tr("Clear");
+                    clicked => { root.set-all(false); }
+                }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                border-radius: Theme.r-md;
+                border-width: 1px;
+                border-color: Theme.line;
+                background: Theme.key;
+                clip: true;
+                if root.items.length == 0: Text {
+                    text: @tr("No sounds match your search.");
+                    color: Theme.faint;
+                    font-size: Theme.type-body;
+                }
+                Flickable {
+                    content-height: picks.preferred-height;
+                    picks := VerticalLayout {
+                        alignment: start;
+                        for item in root.items: Rectangle {
+                            height: 32px;
+                            background: pick.has-hover ? Theme.hover : transparent;
+                            pick := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.toggle(item.id); }
+                            }
+                            HorizontalLayout {
+                                padding-left: Theme.s3;
+                                padding-right: Theme.s3;
+                                spacing: Theme.s2;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Checkbox { checked: item.checked; }
+                                }
+                                Text {
+                                    text: item.name;
+                                    color: Theme.ink;
+                                    font-size: Theme.type-body;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.s2;
+                if root.editing: Button {
+                    text: @tr("Delete list");
+                    clicked => { root.delete(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Button {
+                    text: @tr("Cancel");
+                    clicked => { root.cancel(); }
+                }
+                Button {
+                    text: @tr("Save");
+                    primary: true;
+                    enabled: root.name != "";
+                    clicked => { root.save(root.name); }
+                }
+            }
+        }
+    }
+}
+
+export component ConfirmDialog inherits Scrim {
+    in property <string> text;
+    in property <string> action;
+    callback accepted();
+    callback cancelled();
+    Panel {
+        width: min(400px, root.width - 40px);
+        height: body.preferred-height;
+        body := VerticalLayout {
+            padding: Theme.s5;
+            spacing: Theme.s4;
+            Text {
+                text: root.text;
+                color: Theme.ink;
+                font-size: Theme.type-label;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: Theme.s2;
+                alignment: end;
+                Button {
+                    text: @tr("Cancel");
+                    clicked => { root.cancelled(); }
+                }
+                Button {
+                    text: root.action;
+                    danger: true;
+                    clicked => { root.accepted(); }
+                }
+            }
+        }
+    }
+}

@@ -1,6 +1,63 @@
 import { Theme, SoundItem, TriggerMode } from "../theme.slint";
 import { Keycap, ModeChip, Slider, Button } from "controls.slint";
 
+component PlayButton inherits Rectangle {
+    in property <SoundItem> sound;
+    callback play(int);
+    callback stop(int);
+    width: 28px;
+    height: 28px;
+    border-radius: Theme.r-md;
+    background: root.sound.playing ? Theme.signal : !root.sound.available ? transparent : touch.has-hover ? Theme.panel : Theme.paper-deep;
+    border-width: root.sound.available ? 0px : 1px;
+    border-color: Theme.line;
+    touch := TouchArea {
+        enabled: root.sound.available;
+        mouse-cursor: pointer;
+        clicked => {
+            if root.sound.playing { root.stop(root.sound.id); } else { root.play(root.sound.id); }
+        }
+    }
+    if !root.sound.playing: Image {
+        source: @image-url("../assets/icons/play.svg");
+        width: 16px;
+        height: 16px;
+        colorize: root.sound.available ? Theme.ink : Theme.line-strong;
+    }
+    if root.sound.playing: Image {
+        source: @image-url("../assets/icons/pause-live.svg");
+        width: 16px;
+        height: 16px;
+        colorize: Theme.signal-ink;
+    }
+}
+
+component RemoveButton inherits Rectangle {
+    in property <bool> shown;
+    callback clicked;
+    width: 24px;
+    height: 24px;
+    border-radius: Theme.r-sm;
+    background: touch.has-hover ? Theme.paper-deep : transparent;
+    opacity: root.shown || touch.has-hover ? 1 : 0;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Image {
+        source: @image-url("../assets/icons/trash.svg");
+        width: 14px;
+        height: 14px;
+        colorize: touch.has-hover ? Theme.coral : Theme.muted;
+    }
+}
+
+global Modes {
+    public pure function next(m: TriggerMode) -> TriggerMode {
+        return m == TriggerMode.hold ? TriggerMode.toggle : m == TriggerMode.toggle ? TriggerMode.oneshot : TriggerMode.hold;
+    }
+}
+
 export component SoundRow inherits Rectangle {
     in property <SoundItem> sound;
     callback play(int);
@@ -8,99 +65,203 @@ export component SoundRow inherits Rectangle {
     callback set-hotkey(int);
     callback set-volume(int, float);
     callback set-mode(int, TriggerMode);
+    callback remove(int);
     height: 52px;
     background: root.sound.playing ? Theme.play-soft : touch.has-hover ? Theme.hover : transparent;
-    touch := TouchArea {}
-    Rectangle {
-        y: parent.height - 1px;
-        height: 1px;
-        background: Theme.line;
+    touch := TouchArea {
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Theme.line;
+        }
+        if root.sound.playing: Rectangle {
+            x: 0;
+            y: parent.height - 3px;
+            height: 3px;
+            width: parent.width * root.sound.progress;
+            background: Theme.signal-dark;
+        }
+        HorizontalLayout {
+            padding-left: Theme.s4;
+            padding-right: Theme.s3;
+            spacing: Theme.s3;
+            VerticalLayout {
+                alignment: center;
+                PlayButton {
+                    sound: root.sound;
+                    play(id) => { root.play(id); }
+                    stop(id) => { root.stop(id); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.sound.name;
+                    color: root.sound.available ? Theme.ink : Theme.faint;
+                    font-size: Theme.type-label;
+                    font-weight: 500;
+                    overflow: elide;
+                }
+                if !root.sound.available: Text {
+                    text: @tr("File not found");
+                    color: Theme.coral;
+                    font-size: Theme.type-caption;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Keycap {
+                    text: root.sound.hotkey;
+                    clicked => { root.set-hotkey(root.sound.id); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                ModeChip {
+                    mode: root.sound.mode;
+                    clicked => { root.set-mode(root.sound.id, Modes.next(root.sound.mode)); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Slider {
+                    width: 72px;
+                    value: root.sound.volume;
+                    changed(v) => { root.set-volume(root.sound.id, v); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                RemoveButton {
+                    shown: touch.has-hover;
+                    clicked => { root.remove(root.sound.id); }
+                }
+            }
+        }
     }
-    if root.sound.playing: Rectangle {
-        x: 0;
-        y: parent.height - 3px;
-        height: 3px;
-        width: parent.width * root.sound.progress;
-        background: Theme.signal-dark;
-    }
-    HorizontalLayout {
-        padding-left: Theme.s4;
-        padding-right: Theme.s4;
-        spacing: Theme.s3;
+}
+
+export component SoundTile inherits Rectangle {
+    in property <SoundItem> sound;
+    callback play(int);
+    callback stop(int);
+    callback set-hotkey(int);
+    callback set-mode(int, TriggerMode);
+    callback remove(int);
+    border-radius: Theme.r-lg;
+    border-width: 1px;
+    border-color: root.sound.playing ? Theme.signal-dark : Theme.line;
+    background: !root.sound.available ? Theme.paper-deep : root.sound.playing ? Theme.play-soft : touch.has-hover ? Theme.hover : Theme.key;
+    clip: true;
+    touch := TouchArea {
+        mouse-cursor: root.sound.available ? pointer : default;
+        clicked => {
+            if !root.sound.available { return; }
+            if root.sound.playing { root.stop(root.sound.id); } else { root.play(root.sound.id); }
+        }
+        if root.sound.playing: Rectangle {
+            x: 0;
+            y: parent.height - 4px;
+            height: 4px;
+            width: parent.width * root.sound.progress;
+            background: Theme.signal-dark;
+        }
         VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: 28px;
-                height: 28px;
-                border-radius: Theme.r-md;
-                background: root.sound.playing ? Theme.signal : play.has-hover ? Theme.panel : Theme.paper-deep;
-                play := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        if root.sound.playing { root.stop(root.sound.id); } else { root.play(root.sound.id); }
+            padding: 10px;
+            padding-top: 6px;
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 4px;
+                Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: Theme.r-sm;
+                    background: mode.has-hover ? Theme.paper-deep : transparent;
+                    mode := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.set-mode(root.sound.id, Modes.next(root.sound.mode)); }
+                    }
+                    Image {
+                        source: root.sound.mode == TriggerMode.hold ? @image-url("../assets/icons/hold.svg")
+                            : root.sound.mode == TriggerMode.toggle ? @image-url("../assets/icons/toggle.svg")
+                            : @image-url("../assets/icons/one-shot.svg");
+                        width: 14px;
+                        height: 14px;
+                        colorize: Theme.muted;
                     }
                 }
-                if !root.sound.playing: Image {
-                    source: @image-url("../assets/icons/play.svg");
-                    width: 16px;
-                    height: 16px;
-                    colorize: Theme.ink;
-                }
-                if root.sound.playing: Image {
-                    source: @image-url("../assets/icons/pause-live.svg");
-                    width: 16px;
-                    height: 16px;
-                    colorize: Theme.signal-ink;
+                Rectangle { horizontal-stretch: 1; }
+                RemoveButton {
+                    shown: touch.has-hover;
+                    clicked => { root.remove(root.sound.id); }
                 }
             }
-        }
-        Text {
-            text: root.sound.name;
-            color: Theme.ink;
-            font-size: Theme.type-label;
-            font-weight: 500;
-            vertical-alignment: center;
-            overflow: elide;
-            horizontal-stretch: 1;
-        }
-        VerticalLayout {
-            alignment: center;
-            Keycap {
-                text: root.sound.hotkey;
-                clicked => { root.set-hotkey(root.sound.id); }
+            Text {
+                vertical-stretch: 1;
+                text: root.sound.name;
+                color: root.sound.available ? Theme.ink : Theme.faint;
+                font-size: Theme.type-body;
+                font-weight: 600;
+                wrap: word-wrap;
+                overflow: elide;
             }
-        }
-        VerticalLayout {
-            alignment: center;
-            ModeChip {
-                mode: root.sound.mode;
-                clicked => {
-                    root.set-mode(root.sound.id, root.sound.mode == TriggerMode.hold ? TriggerMode.toggle
-                        : root.sound.mode == TriggerMode.toggle ? TriggerMode.oneshot : TriggerMode.hold);
+            HorizontalLayout {
+                spacing: 6px;
+                Rectangle {
+                    height: 20px;
+                    min-width: key.preferred-width + 12px;
+                    border-radius: Theme.r-sm;
+                    border-width: 1px;
+                    border-color: Theme.line-strong;
+                    background: keytouch.has-hover ? Theme.hover : Theme.panel;
+                    keytouch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.set-hotkey(root.sound.id); }
+                    }
+                    key := Text {
+                        text: root.sound.hotkey == "" ? "+" : root.sound.hotkey;
+                        color: root.sound.hotkey == "" ? Theme.faint : Theme.ink;
+                        font-family: Theme.mono;
+                        font-size: Theme.type-caption;
+                    }
                 }
-            }
-        }
-        VerticalLayout {
-            alignment: center;
-            Slider {
-                width: 80px;
-                value: root.sound.volume;
-                changed(v) => { root.set-volume(root.sound.id, v); }
+                Rectangle { horizontal-stretch: 1; }
+                if !root.sound.available: Text {
+                    text: @tr("File not found");
+                    color: Theme.coral;
+                    font-size: Theme.type-caption;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if root.sound.available: VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: root.sound.playing ? @image-url("../assets/icons/pause-live.svg") : @image-url("../assets/icons/play.svg");
+                        width: 14px;
+                        height: 14px;
+                        colorize: root.sound.playing ? Theme.signal-dark : Theme.muted;
+                    }
+                }
             }
         }
     }
 }
 
 export component EmptyState inherits Rectangle {
+    in property <string> title;
+    in property <string> body;
+    in property <bool> actions;
     callback add-files;
+    callback add-folder;
     VerticalLayout {
         alignment: center;
         spacing: Theme.s3;
         HorizontalLayout {
             alignment: center;
             Rectangle {
-                width: 320px;
-                height: 150px;
+                width: min(360px, root.width - 32px);
+                height: 160px;
                 border-radius: Theme.r-lg;
                 border-width: 1px;
                 border-color: Theme.line-strong;
@@ -110,25 +271,32 @@ export component EmptyState inherits Rectangle {
                     spacing: Theme.s3;
                     padding: Theme.s4;
                     Text {
-                        text: @tr("No sounds yet");
+                        text: root.title;
                         color: Theme.ink;
                         font-size: Theme.type-title;
                         font-weight: 600;
                         horizontal-alignment: center;
                     }
                     Text {
-                        text: @tr("Add audio files from your computer.");
+                        text: root.body;
                         color: Theme.muted;
                         font-size: Theme.type-body;
                         horizontal-alignment: center;
                         wrap: word-wrap;
                     }
-                    HorizontalLayout {
+                    if root.actions: HorizontalLayout {
                         alignment: center;
+                        spacing: Theme.s2;
                         Button {
-                            text: @tr("Add sounds");
+                            text: @tr("Add sound");
+                            icon: @image-url("../assets/icons/add-sound.svg");
                             primary: true;
                             clicked => { root.add-files(); }
+                        }
+                        Button {
+                            text: @tr("Add folder");
+                            icon: @image-url("../assets/icons/folder.svg");
+                            clicked => { root.add-folder(); }
                         }
                     }
                 }

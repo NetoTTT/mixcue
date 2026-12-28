@@ -1,10 +1,14 @@
-import { Theme, SoundList } from "../theme.slint";
+import { Theme, SoundList, FolderItem, Source } from "../theme.slint";
 
 component ListRow inherits Rectangle {
     in property <string> name;
     in property <int> count;
     in property <bool> selected;
+    in property <bool> dimmed;
+    in property <image> icon;
+    in property <image> action-icon;
     callback clicked;
+    callback action;
     height: 30px;
     border-radius: Theme.r-md;
     background: root.selected ? Theme.panel : touch.has-hover ? Theme.hover : transparent;
@@ -13,37 +17,77 @@ component ListRow inherits Rectangle {
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
-    }
-    HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
-        spacing: 6px;
-        Text {
-            text: root.name;
-            color: Theme.ink;
-            font-size: Theme.type-body;
-            font-weight: root.selected ? 600 : 400;
-            vertical-alignment: center;
-            overflow: elide;
-            horizontal-stretch: 1;
-        }
-        Text {
-            text: root.count;
-            color: Theme.faint;
-            font-family: Theme.mono;
-            font-size: Theme.type-caption;
-            vertical-alignment: center;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 6px;
+            spacing: 6px;
+            if root.icon.width > 0: VerticalLayout {
+                alignment: center;
+                Image {
+                    source: root.icon;
+                    width: 14px;
+                    height: 14px;
+                    colorize: root.dimmed ? Theme.faint : Theme.muted;
+                }
+            }
+            Text {
+                text: root.name;
+                color: root.dimmed ? Theme.faint : Theme.ink;
+                font-size: Theme.type-body;
+                font-weight: root.selected ? 600 : 400;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            if root.action-icon.width > 0 && (touch.has-hover || root.selected): VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 20px;
+                    height: 20px;
+                    border-radius: Theme.r-sm;
+                    background: act.has-hover ? Theme.paper-deep : transparent;
+                    act := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.action(); }
+                    }
+                    Image {
+                        source: root.action-icon;
+                        width: 13px;
+                        height: 13px;
+                        colorize: act.has-hover ? Theme.ink : Theme.muted;
+                    }
+                }
+            }
+            if root.action-icon.width == 0 || !(touch.has-hover || root.selected): Text {
+                text: root.count;
+                color: Theme.faint;
+                font-family: Theme.mono;
+                font-size: Theme.type-caption;
+                vertical-alignment: center;
+            }
         }
     }
 }
 
+component Heading inherits Text {
+    color: Theme.faint;
+    font-family: Theme.mono;
+    font-size: Theme.type-caption;
+    height: 22px;
+    vertical-alignment: bottom;
+}
+
 export component Sidebar inherits Rectangle {
     in property <[SoundList]> lists;
+    in property <[FolderItem]> folders;
     in property <int> total;
-    in property <int> selected-list: -1;
-    callback select-list(int);
+    in property <Source> source;
+    in property <int> selected-id: -1;
     in property <bool> settings-open;
+    callback select-source(Source, int);
     callback new-list();
+    callback edit-list(int);
+    callback remove-folder(int);
     callback open-settings();
     width: 176px;
     background: Theme.sidebar;
@@ -55,42 +99,57 @@ export component Sidebar inherits Rectangle {
     VerticalLayout {
         padding: Theme.s3;
         spacing: 2px;
-        Text {
-            text: @tr("LISTS");
-            color: Theme.faint;
-            font-family: Theme.mono;
-            font-size: Theme.type-caption;
-            height: 22px;
-        }
-        ListRow {
-            name: @tr("All sounds");
-            count: root.total;
-            selected: !root.settings-open && root.selected-list < 0;
-            clicked => { root.select-list(-1); }
-        }
-        for list in root.lists: ListRow {
-            name: list.name;
-            count: list.count;
-            selected: !root.settings-open && root.selected-list == list.id;
-            clicked => { root.select-list(list.id); }
-        }
-        Rectangle {
-            height: 30px;
-            border-radius: Theme.r-md;
-            background: add.has-hover ? Theme.hover : transparent;
-            add := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.new-list(); }
+        Flickable {
+            vertical-stretch: 1;
+            content-height: body.preferred-height;
+            body := VerticalLayout {
+                alignment: start;
+                spacing: 2px;
+                Heading { text: @tr("LISTS"); }
+                ListRow {
+                    name: @tr("All sounds");
+                    count: root.total;
+                    selected: !root.settings-open && root.source == Source.all;
+                    clicked => { root.select-source(Source.all, -1); }
+                }
+                for list in root.lists: ListRow {
+                    name: list.name;
+                    count: list.count;
+                    icon: @image-url("../assets/icons/list.svg");
+                    action-icon: @image-url("../assets/icons/edit.svg");
+                    selected: !root.settings-open && root.source == Source.list && root.selected-id == list.id;
+                    clicked => { root.select-source(Source.list, list.id); }
+                    action => { root.edit-list(list.id); }
+                }
+                Rectangle {
+                    height: 30px;
+                    border-radius: Theme.r-md;
+                    background: add.has-hover ? Theme.hover : transparent;
+                    add := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.new-list(); }
+                    }
+                    Text {
+                        x: 10px;
+                        text: @tr("+ New list");
+                        color: Theme.muted;
+                        font-size: Theme.type-body;
+                        vertical-alignment: center;
+                    }
+                }
+                if root.folders.length > 0: Heading { text: @tr("FOLDERS"); }
+                for folder in root.folders: ListRow {
+                    name: folder.name;
+                    count: folder.count;
+                    dimmed: !folder.available;
+                    icon: @image-url("../assets/icons/folder.svg");
+                    action-icon: @image-url("../assets/icons/trash.svg");
+                    selected: !root.settings-open && root.source == Source.folder && root.selected-id == folder.id;
+                    clicked => { root.select-source(Source.folder, folder.id); }
+                    action => { root.remove-folder(folder.id); }
+                }
             }
-            Text {
-                x: 10px;
-                text: @tr("+ New list");
-                color: Theme.muted;
-                font-size: Theme.type-body;
-                vertical-alignment: center;
-            }
         }
-        Rectangle { vertical-stretch: 1; }
         Rectangle {
             height: 32px;
             border-radius: Theme.r-md;

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod i18n;
+mod library;
 
 slint::include_modules!();
 
@@ -260,31 +261,6 @@ fn rename_mic(ui: &AppWindow) {
     });
 }
 
-fn add_sounds(ui: &AppWindow, files: Vec<PathBuf>) {
-    let sounds = ui.get_sounds();
-    let Some(model) = sounds.as_any().downcast_ref::<VecModel<SoundItem>>() else {
-        return;
-    };
-    let first = model.iter().map(|s| s.id + 1).max().unwrap_or(0);
-    for (id, path) in (first..).zip(files) {
-        let name = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        PATHS.with(|p| p.borrow_mut().insert(id, path));
-        model.push(SoundItem {
-            id,
-            name: name.into(),
-            hotkey: "".into(),
-            mode: TriggerMode::Oneshot,
-            volume: 0.8,
-            playing: false,
-            progress: 0.0,
-        });
-    }
-    ui.set_total_sounds(model.row_count() as i32);
-}
-
 fn decode_error_text(e: &DecodeError) -> String {
     match e {
         DecodeError::Open(m) => i18n::trf("could not open the file ({})", &[m]),
@@ -348,6 +324,10 @@ fn start_clip(ui: &AppWindow, id: i32, clip: Arc<[f32]>) {
             s.progress = 0.0;
         });
     });
+    ensure_poll(ui);
+}
+
+fn ensure_poll(ui: &AppWindow) {
     POLL.with(|poll| {
         if !poll.running() {
             let weak = ui.as_weak();
@@ -361,6 +341,25 @@ fn start_clip(ui: &AppWindow, id: i32, clip: Arc<[f32]>) {
                 },
             );
         }
+    });
+}
+
+fn playing_ids() -> Vec<i32> {
+    ENGINE.with(|e| {
+        e.borrow()
+            .as_ref()
+            .map(|e| e.playback.voices().map(|(id, _)| id as i32).collect())
+            .unwrap_or_default()
+    })
+}
+
+fn stop_sound(ui: &AppWindow, id: i32) {
+    send(Command::Stop(id as usize));
+    with_sounds(ui, |m| {
+        set_row(m, id, |s| {
+            s.playing = false;
+            s.progress = 0.0;
+        })
     });
 }
 
@@ -516,21 +515,7 @@ fn main() -> Result<(), slint::PlatformError> {
         save_settings(|s| s.auto_gain = on);
     });
 
-    let sounds = Rc::new(VecModel::<SoundItem>::default());
-    ui.set_sounds(ModelRc::from(sounds.clone()));
-    let weak = ui.as_weak();
-    ui.on_add_files(move || {
-        let weak = weak.clone();
-        std::thread::spawn(move || {
-            let Some(files) = rfd::FileDialog::new()
-                .add_filter(tr("Audio"), decode::EXTENSIONS)
-                .pick_files()
-            else {
-                return;
-            };
-            let _ = weak.upgrade_in_event_loop(move |ui| add_sounds(&ui, files));
-        });
-    });
+    library::setup(&ui);
     let weak = ui.as_weak();
     ui.on_play(move |id| {
         let Some(ui) = weak.upgrade() else { return };
@@ -575,44 +560,44 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         });
     });
-    let model = sounds.clone();
+    let weak = ui.as_weak();
     ui.on_stop(move |id| {
-        send(Command::Stop(id as usize));
-        set_row(&model, id, |s| {
-            s.playing = false;
-            s.progress = 0.0;
-        });
-    });
-    let model = sounds.clone();
-    ui.on_stop_all(move || {
-        send(Command::StopAll);
-        for i in 0..model.row_count() {
-            let mut s = model.row_data(i).unwrap();
-            if s.playing {
-                s.playing = false;
-                s.progress = 0.0;
-                model.set_row_data(i, s);
-            }
+        if let Some(ui) = weak.upgrade() {
+            stop_sound(&ui, id);
         }
     });
-    let model = sounds.clone();
+    let weak = ui.as_weak();
+    ui.on_stop_all(move || {
+        send(Command::StopAll);
+        let Some(ui) = weak.upgrade() else { return };
+        with_sounds(&ui, |model| {
+            for i in 0..model.row_count() {
+                let mut s = model.row_data(i).unwrap();
+                if s.playing {
+                    s.playing = false;
+                    s.progress = 0.0;
+                    model.set_row_data(i, s);
+                }
+            }
+        });
+    });
+    let weak = ui.as_weak();
     ui.on_set_volume(move |id, v| {
         send(Command::SoundVolume {
             id: id as usize,
             volume: v,
         });
-        set_row(&model, id, |s| s.volume = v);
-    });
-    let model = sounds.clone();
-    ui.on_set_mode(move |id, m| set_row(&model, id, |s| s.mode = m));
-    ui.on_set_hotkey(|id| eprintln!("set-hotkey {id}: not implemented"));
-    ui.on_new_list(|| eprintln!("new-list: not implemented"));
-    let weak = ui.as_weak();
-    ui.on_select_list(move |id| {
         if let Some(ui) = weak.upgrade() {
-            ui.set_selected_list(id);
+            library::set_volume(&ui, id, v);
         }
     });
+    let weak = ui.as_weak();
+    ui.on_set_mode(move |id, m| {
+        if let Some(ui) = weak.upgrade() {
+            library::set_mode(&ui, id, m);
+        }
+    });
+    ui.on_set_hotkey(|id| eprintln!("set-hotkey {id}: not implemented"));
 
     let fast = Rc::new(slint::Timer::default());
     let fast_weak = Rc::downgrade(&fast);
@@ -685,6 +670,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     ui.run()?;
+    library::save_now();
     SETTINGS.with(|s| {
         let _ = s.borrow().save();
     });

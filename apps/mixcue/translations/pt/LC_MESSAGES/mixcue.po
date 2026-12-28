@@ -81,11 +81,7 @@ msgstr "+ Nova lista"
 msgid "No sounds yet"
 msgstr "Nenhum som ainda"
 
-msgid "Add audio files from your computer."
-msgstr "Adicione arquivos de áudio do seu computador."
 
-msgid "Add sounds"
-msgstr "Adicionar sons"
 
 msgid "Default microphone"
 msgstr "Microfone padrão"
@@ -105,8 +101,6 @@ msgstr "Não foi possível tocar sua voz em {}: {}"
 msgid "Installing…"
 msgstr "Instalando…"
 
-msgid "Sounds"
-msgstr "Sons"
 
 msgid "Audio"
 msgstr "Áudio"
@@ -176,3 +170,90 @@ msgstr "Não instalado"
 
 msgid "Using Discord? Turn off Noise Suppression (Krisp), Echo Cancellation and Automatic Gain Control for the MixCue microphone, or sounds will be cut."
 msgstr "Usa o Discord? Desative a Supressão de ruído (Krisp), o Cancelamento de eco e o Controle automático de ganho para o microfone do MixCue, senão os sons serão cortados."
+
+msgid "FOLDERS"
+msgstr "PASTAS"
+
+msgid "File not found"
+msgstr "Arquivo não encontrado"
+
+msgid "Add sound"
+msgstr "Adicionar som"
+
+msgid "Add folder"
+msgstr "Adicionar pasta"
+
+msgid "Edit list"
+msgstr "Editar lista"
+
+msgid "New list"
+msgstr "Nova lista"
+
+msgid "List name"
+msgstr "Nome da lista"
+
+msgid "Search sounds"
+msgstr "Buscar sons"
+
+msgid "{} selected"
+msgstr "{} selecionados"
+
+msgid "Select all"
+msgstr "Selecionar tudo"
+
+msgid "Clear"
+msgstr "Limpar"
+
+msgid "No sounds match your search."
+msgstr "Nenhum som corresponde à busca."
+
+msgid "Delete list"
+msgstr "Excluir lista"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Save"
+msgstr "Salvar"
+
+msgid "Search sounds (Ctrl+F)"
+msgstr "Buscar sons (Ctrl+F)"
+
+msgid "Nothing found"
+msgstr "Nada encontrado"
+
+msgid "This list is empty"
+msgstr "Esta lista está vazia"
+
+msgid "No sounds here"
+msgstr "Nenhum som aqui"
+
+msgid "Add audio files or a whole folder from your computer."
+msgstr "Adicione arquivos de áudio ou uma pasta inteira do seu computador."
+
+msgid "Use Edit list to pick its sounds."
+msgstr "Use Editar lista para escolher os sons."
+
+msgid "This folder has no supported audio files."
+msgstr "Esta pasta não tem arquivos de áudio compatíveis."
+
+msgid "Hide from folder"
+msgstr "Ocultar da pasta"
+
+msgid "Remove"
+msgstr "Remover"
+
+msgid "Remove folder"
+msgstr "Remover pasta"
+
+msgid "Hide “{}” from the folder {}? The file stays on your computer."
+msgstr "Ocultar “{}” da pasta {}? O arquivo continua no seu computador."
+
+msgid "Remove “{}” from MixCue? The file stays on your computer."
+msgstr "Remover “{}” do MixCue? O arquivo continua no seu computador."
+
+msgid "Remove the folder {} and its {} sounds from MixCue? The files stay on your computer."
+msgstr "Remover a pasta {} e seus {} sons do MixCue? Os arquivos continuam no seu computador."
+
+msgid "Delete the list {}? Its sounds stay in MixCue."
+msgstr "Excluir a lista {}? Os sons continuam no MixCue."

@@ -44,6 +44,7 @@ export global Theme {
 
 export enum MicState { ready, missing, installing, unsupported }
 export enum TriggerMode { hold, toggle, oneshot }
+export enum Source { all, folder, list }
 
 export struct SoundItem {
     id: int,
@@ -53,6 +54,20 @@ export struct SoundItem {
     volume: float,
     playing: bool,
     progress: float,
+    available: bool,
+}
+
+export struct FolderItem {
+    id: int,
+    name: string,
+    count: int,
+    available: bool,
+}
+
+export struct PickItem {
+    id: int,
+    name: string,
+    checked: bool,
 }
 
 export struct SoundList {
