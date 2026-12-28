@@ -51,7 +51,22 @@ jobs:
       - run: cargo build --release --locked -p mixcue
       - name: Package
         working-directory: apps/mixcue
-        run: cargo packager --release -f ${{ matrix.formats }} -c Packager.toml -v
+        run: |
+          if [ "$RUNNER_OS" != Linux ]; then
+            cargo packager --release -f ${{ matrix.formats }} -c Packager.toml -v
+            exit 0
+          fi
+          cargo packager --release -f deb -c Packager.toml -v
+          if ! cargo packager --release -f appimage -c Packager.toml -v; then
+            appdir=../../target/packages/.cargo-packager/appimage/mixcue.AppDir
+            ls -la "$appdir"
+            file "$appdir/AppRun" || true
+            rm -f "$appdir/AppRun"
+            ln -s usr/bin/mixcue "$appdir/AppRun"
+            curl -fsSLo /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage
+            chmod +x /tmp/appimagetool
+            ARCH=x86_64 /tmp/appimagetool --no-appstream "$appdir" "../../target/packages/mixcue_${VERSION}_x86_64.AppImage"
+          fi
       - name: Collect
         run: |
           mkdir out
