@@ -2,7 +2,7 @@
 
 <p align="center">Soundboard that plays sounds straight into your microphone, for Discord, games and calls.</p>
 
-> **Early development.** Nothing is ready to download yet.
+<p align="center"><a href="https://netottt.github.io/mixcue/">Website</a> · <a href="https://github.com/NetoTTT/mixcue/releases/latest">Download</a></p>
 
 ## Why MixCue
 
@@ -22,7 +22,9 @@ Real mic ──► MixCue (mic + sounds) ──► virtual mic ──► Discord
 | Windows 10/11 | [VB-Audio Virtual Cable](https://vb-audio.com/Cable/), a free Microsoft-signed driver by VB-Audio Software (not bundled). MixCue detects it and guides the install. |
 | Linux | Created on the fly through PulseAudio / PipeWire (`pactl`), nothing to install. |
 
-Then choose **CABLE Output** (Windows) or **MixCue-Mic** (Linux) as your microphone.
+Then choose **MixCue** (shown as "MixCue Input (VBC)" in some apps) on Windows, or **MixCue-Mic** on Linux, as your microphone.
+
+Using Discord? In Voice & Video, set Input Profile to **Studio**. Voice Isolation (Krisp) cuts the sounds.
 
 See the [roadmap](ROADMAP.md) for what is planned.
 
@@ -36,7 +38,7 @@ cd mixcue
 cargo run --release -p mixcue
 ```
 
-On Debian/Ubuntu/Mint also install `libfontconfig1-dev libxkbcommon-dev libasound2-dev pkg-config`.
+On Debian/Ubuntu/Mint also install `libfontconfig1-dev libxkbcommon-dev libasound2-dev pkg-config cmake`.
 
 ## Repository layout
 

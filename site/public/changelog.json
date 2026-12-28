@@ -1,10 +1,12 @@
 [
   {
-    "title": "First steps",
-    "version": "Unreleased",
-    "date": "In development",
+    "title": "First release",
+    "version": "0.1.0",
+    "date": "2026-12-28",
     "changes": [
-      "Hold, toggle and one-shot sounds mixed with your real microphone",
+      "Sounds mixed with your real microphone, so you can talk over them",
+      "Hold, toggle and one-shot keys, plus a Stop all key",
+      "Library with lists, folders and a grid view",
       "One-click virtual microphone on Windows, built in on Linux",
       "Auto gain, limiter and Hear myself monitoring",
       "WAV, MP3, OGG, FLAC, M4A and Opus support"
