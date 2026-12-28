@@ -100,15 +100,17 @@ impl Engine {
             ctx,
             self.stats.clone()
         )?;
+        self.commands
+            .push(Command::Monitor(Some(tx)))
+            .map_err(|_| EngineError::Stream("audio engine is not responding".into()))?;
         stream.play().map_err(stream_err)?;
         self.monitor = Some(stream);
-        self.send(Command::Monitor(Some(tx)));
         Ok(())
     }
 
     pub fn stop_monitor(&mut self) {
         if self.monitor.take().is_some() {
-            self.send(Command::Monitor(None));
+            let _ = self.commands.push(Command::Monitor(None));
         }
         while self.retired.pop().is_ok() {}
     }
@@ -149,10 +151,27 @@ fn pick_input(
         .or_else(|| host.input_devices().ok()?.find(ok))
 }
 
-fn find_output(host: &cpal::Host, prefix: &str) -> Option<cpal::Device> {
-    host.output_devices()
-        .ok()?
-        .find(|d| name(d).starts_with(prefix))
+fn find_output(host: &cpal::Host, wanted: &str) -> Option<cpal::Device> {
+    let devices: Vec<(String, cpal::Device)> =
+        host.output_devices().ok()?.map(|d| (name(&d), d)).collect();
+    let score = |n: &str| {
+        if n == wanted {
+            Some(usize::MAX)
+        } else if n.starts_with(wanted)
+            || wanted.starts_with(n)
+            || n.contains(wanted)
+            || wanted.contains(n)
+        {
+            (!n.is_empty()).then(|| usize::MAX - n.len().abs_diff(wanted.len()) - 1)
+        } else {
+            None
+        }
+    };
+    devices
+        .into_iter()
+        .filter_map(|(n, d)| score(&n).map(|s| (s, d)))
+        .max_by_key(|(s, _)| *s)
+        .map(|(_, d)| d)
 }
 
 /// Peak level shared with the UI as f32 bits. The audio thread raises it, the UI takes and

@@ -50,6 +50,10 @@ fn fill_mics(ui: &AppWindow, exclude: &[String]) {
     ui.set_mic_index(index);
 }
 
+thread_local! {
+    static OUTPUTS: std::cell::RefCell<Vec<mixcue_platform::OutputDevice>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Fills the output picker and returns the device to monitor on: the saved one if present,
 /// else the system default, else the first real device.
 fn fill_outputs(ui: &AppWindow) -> Option<mixcue_platform::OutputDevice> {
@@ -62,7 +66,9 @@ fn fill_outputs(ui: &AppWindow) -> Option<mixcue_platform::OutputDevice> {
     let model: Vec<SharedString> = list.iter().map(|d| d.name.as_str().into()).collect();
     ui.set_outputs(ModelRc::new(VecModel::from(model)));
     ui.set_output_index(index.map_or(-1, |i| i as i32));
-    index.map(|i| list[i].clone())
+    let device = index.map(|i| list[i].clone());
+    OUTPUTS.with(|o| *o.borrow_mut() = list);
+    device
 }
 
 fn set_monitor(ui: &AppWindow, device: Option<mixcue_platform::OutputDevice>) {
@@ -450,11 +456,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let weak = ui.as_weak();
     ui.on_output_selected(move |i| {
         let Some(ui) = weak.upgrade() else { return };
-        let (list, _) = mixcue_platform::monitor_outputs();
-        let Some(name) = ui.get_outputs().row_data(i as usize) else {
-            return;
-        };
-        let Some(device) = list.into_iter().find(|d| d.name == name.as_str()) else {
+        let Some(device) = OUTPUTS.with(|o| o.borrow().get(i as usize).cloned()) else {
             return;
         };
         save_settings(|s| s.monitor_output = Some(device.id.clone()));

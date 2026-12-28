@@ -159,9 +159,13 @@ pub fn monitor_outputs() -> (Vec<crate::OutputDevice>, Option<String>) {
 
 /// cpal plays to "default", which libpulse resolves through PULSE_SINK when the stream opens.
 pub fn with_monitor_output<R>(id: &str, open: impl FnOnce(Option<&str>) -> R) -> R {
+    let previous = std::env::var_os("PULSE_SINK");
     std::env::set_var("PULSE_SINK", id);
     let r = open(None);
-    std::env::set_var("PULSE_SINK", SINK);
+    match previous {
+        Some(v) => std::env::set_var("PULSE_SINK", v),
+        None => std::env::remove_var("PULSE_SINK"),
+    }
     r
 }
 
