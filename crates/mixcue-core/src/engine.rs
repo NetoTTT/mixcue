@@ -333,7 +333,11 @@ pub fn start(opts: Options) -> Result<Engine, EngineError> {
         tx: mic_tx,
         level,
         stats: stats.clone(),
-        downmix: Downmix::default(),
+        downmix: {
+            let mut d = Downmix::default();
+            d.set_rate(in_rate);
+            d
+        },
         scratch: vec![0.0; BLOCK * in_cfg.channels as usize].into(),
         channels: in_cfg.channels as usize,
     };

@@ -12,4 +12,4 @@ cpal = "0.18"
 rtrb = "0.4"
 serde_json = "1"
 symphonia = { version = "0.6.1", default-features = false, features = ["wav", "pcm", "mp3", "ogg", "vorbis", "flac", "isomp4", "aac", "alac", "mkv", "adpcm"] }
-symphonia-adapter-libopus = "0.3"
+symphonia-adapter-libopus = { version = "0.3", features = ["bundled"] }

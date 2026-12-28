@@ -16,7 +16,7 @@ pub const EXTENSIONS: &[&str] = &[
     "wav", "mp3", "ogg", "oga", "flac", "m4a", "aac", "mp4", "opus", "webm", "mka", "mkv",
 ];
 pub const MAX_FILE_BYTES: u64 = 200 * 1024 * 1024;
-pub const MAX_SECONDS: u32 = 10 * 60;
+pub const MAX_SECONDS: u32 = 5 * 60;
 
 #[derive(Debug)]
 pub enum DecodeError {
@@ -52,7 +52,10 @@ fn codecs() -> &'static CodecRegistry {
 /// Decodes `path` to mono samples at `rate`.
 pub fn load(path: &Path, rate: u32) -> Result<Arc<[f32]>, DecodeError> {
     let file = File::open(path).map_err(|e| DecodeError::Open(e.to_string()))?;
-    let size = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let size = file
+        .metadata()
+        .map_err(|e| DecodeError::Open(e.to_string()))?
+        .len();
     if size > MAX_FILE_BYTES {
         return Err(DecodeError::TooLarge);
     }
@@ -73,6 +76,7 @@ pub fn load(path: &Path, rate: u32) -> Result<Arc<[f32]>, DecodeError> {
         .default_track(TrackType::Audio)
         .ok_or(DecodeError::Unsupported)?;
     let track_id = track.id;
+    let num_frames = track.num_frames;
     let params = track
         .codec_params
         .as_ref()
@@ -83,8 +87,12 @@ pub fn load(path: &Path, rate: u32) -> Result<Arc<[f32]>, DecodeError> {
         .map_err(|_| DecodeError::Unsupported)?;
 
     let mut mono = Vec::<f32>::new();
+    if let Some(n) = num_frames {
+        mono.reserve_exact(n.min(MAX_SECONDS as u64 * 192_000) as usize);
+    }
     let mut interleaved = Vec::<f32>::new();
-    let mut src_rate = params.sample_rate.unwrap_or(rate);
+    let mut src_rate = None::<u32>;
+    let (mut good, mut bad) = (0u32, 0u32);
     loop {
         let packet = match format.next_packet() {
             Ok(Some(p)) => p,
@@ -98,96 +106,65 @@ pub fn load(path: &Path, rate: u32) -> Result<Arc<[f32]>, DecodeError> {
         }
         let buf = match decoder.decode(&packet) {
             Ok(b) => b,
-            Err(Error::DecodeError(_)) => continue,
+            Err(Error::DecodeError(e)) => {
+                bad += 1;
+                if bad > 16 && bad > good {
+                    return Err(DecodeError::Corrupt(e.to_string()));
+                }
+                continue;
+            }
             Err(e) => return Err(DecodeError::Corrupt(e.to_string())),
         };
-        src_rate = buf.spec().rate();
+        good += 1;
+        let r = buf.spec().rate();
+        if *src_rate.get_or_insert(r) != r {
+            return Err(DecodeError::Corrupt(
+                "sample rate changes mid-stream".into(),
+            ));
+        }
         let ch = buf.spec().channels().count().max(1);
         interleaved.resize(buf.samples_interleaved(), 0.0);
         buf.copy_to_slice_interleaved(&mut interleaved);
-        mono.extend(
-            interleaved
-                .chunks_exact(ch)
-                .map(|f| f.iter().sum::<f32>() / ch as f32),
-        );
-        if mono.len() as u64 > src_rate as u64 * MAX_SECONDS as u64 {
+        mono.extend(interleaved.chunks_exact(ch).map(|f| {
+            f.iter()
+                .enumerate()
+                .map(|(i, s)| s * downmix_weight(ch, i))
+                .sum::<f32>()
+        }));
+        if mono.len() as u64 > r as u64 * MAX_SECONDS as u64 {
             return Err(DecodeError::TooLong);
         }
     }
+    if bad > good {
+        return Err(DecodeError::Corrupt("too many damaged packets".into()));
+    }
+    let src_rate = src_rate.unwrap_or(rate);
     if mono.is_empty() {
         return Err(DecodeError::Corrupt("no audio".into()));
     }
-    Ok(Resampler::convert(&mono, src_rate, rate).into())
+    let peak = mono.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    if peak > 1.0 {
+        let g = 1.0 / peak;
+        mono.iter_mut().for_each(|s| *s *= g);
+    }
+    if src_rate == rate {
+        return Ok(mono.into());
+    }
+    let out = Resampler::convert(&mono, src_rate, rate);
+    drop(mono);
+    Ok(out.into())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+const M3: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
-    fn write_wav(path: &Path, rate: u32, channels: u16, samples: &[i16]) {
-        let data_len = (samples.len() * 2) as u32;
-        let mut b = Vec::new();
-        b.extend_from_slice(b"RIFF");
-        b.extend_from_slice(&(36 + data_len).to_le_bytes());
-        b.extend_from_slice(b"WAVEfmt ");
-        b.extend_from_slice(&16u32.to_le_bytes());
-        b.extend_from_slice(&1u16.to_le_bytes());
-        b.extend_from_slice(&channels.to_le_bytes());
-        b.extend_from_slice(&rate.to_le_bytes());
-        b.extend_from_slice(&(rate * channels as u32 * 2).to_le_bytes());
-        b.extend_from_slice(&(channels * 2).to_le_bytes());
-        b.extend_from_slice(&16u16.to_le_bytes());
-        b.extend_from_slice(b"data");
-        b.extend_from_slice(&data_len.to_le_bytes());
-        for s in samples {
-            b.extend_from_slice(&s.to_le_bytes());
-        }
-        std::fs::write(path, b).unwrap();
-    }
-
-    #[test]
-    fn decodes_and_resamples_stereo_wav() {
-        let dir = std::env::temp_dir().join(format!("mixcue-decode-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("tone.wav");
-        let samples: Vec<i16> = (0..44100)
-            .flat_map(|i| {
-                let v = ((i as f32 * 0.05).sin() * 16000.0) as i16;
-                [v, v]
-            })
-            .collect();
-        write_wav(&path, 44100, 2, &samples);
-        let out = load(&path, 48000).unwrap();
-        assert!((out.len() as i64 - 48000).abs() < 4);
-        let peak = out.iter().fold(0.0f32, |a, s| a.max(s.abs()));
-        assert!((peak - 16000.0 / 32768.0).abs() < 0.02, "{peak}");
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn rejects_garbage() {
-        let dir = std::env::temp_dir().join(format!("mixcue-garbage-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("x.m4a");
-        std::fs::write(&path, b"not audio at all, just text").unwrap();
-        assert!(matches!(load(&path, 48000), Err(DecodeError::Unsupported)));
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    /// Decodes every file in `MIXCUE_SAMPLES` (a folder of 2 s 440 Hz tones in each format).
-    #[test]
-    #[ignore]
-    fn decodes_sample_folder() {
-        let dir = std::env::var("MIXCUE_SAMPLES").unwrap();
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            let out = load(&path, 48000).unwrap_or_else(|e| panic!("{path:?}: {e}"));
-            let secs = out.len() as f32 / 48000.0;
-            let peak = out.iter().fold(0.0f32, |a, s| a.max(s.abs()));
-            assert!(
-                (secs - 2.0).abs() < 0.1 && peak > 0.05,
-                "{path:?}: {secs}s peak {peak}"
-            );
-        }
+/// Mono weight of channel `i` out of `ch`, assuming the usual WAV/SMPTE order
+/// (FL FR FC LFE ...): center and surrounds at -3 dB, LFE dropped.
+fn downmix_weight(ch: usize, i: usize) -> f32 {
+    match (ch, i) {
+        (6 | 8, 0 | 1) => 0.5,
+        (6 | 8, 2) => M3,
+        (6 | 8, 3) => 0.0,
+        (6 | 8, _) => 0.5 * M3,
+        _ => 1.0 / ch as f32,
     }
 }

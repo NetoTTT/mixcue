@@ -30,7 +30,7 @@ jobs:
           key: ${{ matrix.os }}
       - name: Linux deps
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libasound2-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libasound2-dev pkg-config cmake
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --locked -- -D warnings
       - run: cargo build --release --locked -p mixcue

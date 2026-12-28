@@ -119,13 +119,32 @@ impl Resampler {
 /// Folds an interleaved frame to mono. With two or more channels it tracks the level of the
 /// first two and uses only the louder one when the other is more than 20 dB below it
 /// (common on USB mics that only feed one side), otherwise it averages them.
-#[derive(Default)]
 pub struct Downmix {
     energy: [f32; 2],
     single: Option<usize>,
+    weights: [f32; 2],
+    ramp: f32,
 }
 
+impl Default for Downmix {
+    fn default() -> Self {
+        Self {
+            energy: [0.0; 2],
+            single: None,
+            weights: [0.5, 0.5],
+            ramp: 1.0 / 480.0,
+        }
+    }
+}
+
+const ENTER_SINGLE: f32 = 0.0025;
+const LEAVE_SINGLE: f32 = 0.04;
+
 impl Downmix {
+    pub fn set_rate(&mut self, rate: u32) {
+        self.ramp = 1.0 / (rate as f32 * 0.01).max(1.0);
+    }
+
     pub fn update(&mut self, data: &[f32], channels: usize) {
         if channels < 2 {
             return;
@@ -143,15 +162,36 @@ impl Downmix {
         } else {
             (self.energy[0], self.energy[1], 1)
         };
-        self.single = (hi > 1e-9 && lo < hi * 0.01).then_some(loud);
+        self.single = match self.single {
+            _ if hi <= 1e-9 => self.single,
+            Some(_) if lo > hi * LEAVE_SINGLE => None,
+            Some(_) => Some(loud),
+            None if lo < hi * ENTER_SINGLE => Some(loud),
+            None => None,
+        };
     }
 
+    /// Mono sample of one frame. With more than two channels the extra ones are
+    /// averaged into the pair at the current pair weights.
     #[inline]
-    pub fn frame(&self, frame: &[f32]) -> f32 {
-        match self.single {
-            Some(c) => frame[c],
-            None => frame.iter().sum::<f32>() / frame.len() as f32,
+    pub fn frame(&mut self, frame: &[f32]) -> f32 {
+        if frame.len() < 2 {
+            return frame.first().copied().unwrap_or(0.0);
         }
+        let want = match self.single {
+            Some(0) => [1.0, 0.0],
+            Some(_) => [0.0, 1.0],
+            None => [0.5, 0.5],
+        };
+        for (w, t) in self.weights.iter_mut().zip(want) {
+            *w += (t - *w).clamp(-self.ramp, self.ramp);
+        }
+        let pair = frame[0] * self.weights[0] + frame[1] * self.weights[1];
+        if frame.len() == 2 {
+            return pair;
+        }
+        let rest = frame[2..].iter().sum::<f32>() / (frame.len() - 2) as f32;
+        (pair * 2.0 + rest * (frame.len() - 2) as f32) / frame.len() as f32
     }
 }
 
@@ -187,6 +227,7 @@ pub struct MicPath {
     adjust: f64,
     primed: bool,
     skip: bool,
+    stable: f64,
     gain: f32,
     gain_step: f32,
     last: f32,
@@ -206,6 +247,7 @@ impl MicPath {
             adjust: 0.0,
             primed: false,
             skip: false,
+            stable: 0.0,
             gain: 0.0,
             gain_step: 1.0 / (out_rate as f32 * 0.005),
             last: 0.0,
@@ -234,6 +276,10 @@ impl MicPath {
         let dt = frames as f64 / self.out_rate;
         self.fill += (dt / 1.0).min(1.0) * (fill - self.fill);
         let err = (self.fill - self.target) / self.target;
+        self.stable += dt;
+        if self.stable > 10.0 && self.target > self.base_target {
+            self.target = (self.target * (1.0 - 0.02 * dt)).max(self.base_target);
+        }
         self.integral = (self.integral + err * dt).clamp(-MAX_ADJUST / KI, MAX_ADJUST / KI);
         self.adjust = (KP * err + KI * self.integral).clamp(-MAX_ADJUST, MAX_ADJUST);
     }
@@ -243,6 +289,8 @@ impl MicPath {
         if !self.primed && fill >= self.target {
             self.primed = true;
             self.fill = fill;
+            self.integral = 0.0;
+            self.adjust = 0.0;
         }
         if self.primed {
             if fill > self.target * 4.0 && !self.skip {
@@ -268,6 +316,8 @@ impl MicPath {
                     .dropped
                     .fetch_add(excess as u32, Ordering::Relaxed);
                 self.fill = self.target;
+                self.integral = 0.0;
+                self.adjust = 0.0;
                 self.skip = false;
             }
             if !self.primed && self.gain == 0.0 {
@@ -295,6 +345,7 @@ impl MicPath {
             if starved {
                 Stats::bump(&self.stats.underruns);
                 self.target = (self.target * 1.25).min(self.base_target * 4.0);
+                self.stable = 0.0;
             }
             *o = s * self.gain * volume;
         }
@@ -482,16 +533,69 @@ mod tests {
     #[test]
     fn downmix_ignores_dead_channel() {
         let mut d = Downmix::default();
-        let data: Vec<f32> = (0..200)
-            .flat_map(|i| [(i as f32 * 0.1).sin(), 0.0])
+        let data: Vec<f32> = (0..960)
+            .map(|i| if i % 2 == 0 { 0.4 } else { 0.0 })
             .collect();
         for _ in 0..20 {
             d.update(&data, 2);
         }
-        assert_eq!(d.frame(&[0.4, 0.0]), 0.4);
+        let mut last = 0.0;
+        for _ in 0..1000 {
+            last = d.frame(&[0.4, 0.0]);
+        }
+        assert!((last - 0.4).abs() < 1e-6);
         let mut d = Downmix::default();
-        let data: Vec<f32> = (0..200).flat_map(|_| [0.3, 0.3]).collect();
+        let data = [0.4f32, 0.2].repeat(480);
         d.update(&data, 2);
-        assert_eq!(d.frame(&[0.4, 0.2]), 0.3);
+        assert!((d.frame(&[0.4, 0.2]) - 0.3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn downmix_switch_is_smooth_and_hysteretic() {
+        let mut d = Downmix::default();
+        let loud: Vec<f32> = (0..960)
+            .map(|i| if i % 2 == 0 { 0.4 } else { 0.0 })
+            .collect();
+        for _ in 0..20 {
+            d.update(&loud, 2);
+        }
+        for _ in 0..1000 {
+            d.frame(&[0.4, 0.0]);
+        }
+        let edge: Vec<f32> = (0..960)
+            .map(|i| if i % 2 == 0 { 0.4 } else { 0.04 })
+            .collect();
+        let mut prev = d.frame(&[0.4, 0.04]);
+        let mut max_jump = 0.0f32;
+        for _ in 0..50 {
+            d.update(&edge, 2);
+            for _ in 0..480 {
+                let v = d.frame(&[0.4, 0.04]);
+                max_jump = max_jump.max((v - prev).abs());
+                prev = v;
+            }
+        }
+        assert!(max_jump < 0.01, "jump {max_jump}");
+        assert!(
+            (prev - 0.4).abs() < 1e-6,
+            "left single mode at -20 dB: {prev}"
+        );
+    }
+
+    #[test]
+    fn jitter_target_decays_back() {
+        let stats = Arc::new(Stats::default());
+        let mut path = MicPath::new(48000, 48000, stats);
+        let base = path.target();
+        path.target = base * 4.0;
+        let (mut tx, mut rx) = rtrb::RingBuffer::<f32>::new(48000);
+        let mut out = vec![0.0f32; 480];
+        for _ in 0..6000 {
+            for _ in 0..480 {
+                let _ = tx.push(0.1);
+            }
+            path.process(&mut rx, &mut out, 1.0);
+        }
+        assert!(path.target() < base * 1.5, "target {}", path.target());
     }
 }

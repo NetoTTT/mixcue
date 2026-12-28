@@ -25,6 +25,7 @@ thread_local! {
     static SETTINGS: RefCell<Settings> = RefCell::new(Settings::load());
     static PATHS: RefCell<HashMap<i32, PathBuf>> = RefCell::new(HashMap::new());
     static CLIPS: RefCell<HashMap<i32, Clip>> = RefCell::new(HashMap::new());
+    static RETIRED: RefCell<Vec<Arc<[f32]>>> = const { RefCell::new(Vec::new()) };
     static STARTED: RefCell<HashMap<i32, u64>> = RefCell::new(HashMap::new());
     static POLL: slint::Timer = slint::Timer::default();
 }
@@ -322,6 +323,7 @@ fn poll_playback(model: &VecModel<SoundItem>) {
         }
     }
     if !any {
+        RETIRED.with(|r| r.borrow_mut().clear());
         POLL.with(|p| p.stop());
     }
 }
@@ -432,7 +434,11 @@ fn main() -> Result<(), slint::PlatformError> {
             let result = decode::load(&path, rate);
             let _ = weak.upgrade_in_event_loop(move |ui| match result {
                 Ok(clip) => {
-                    CLIPS.with(|c| c.borrow_mut().insert(id, (rate, clip.clone())));
+                    if let Some((_, old)) =
+                        CLIPS.with(|c| c.borrow_mut().insert(id, (rate, clip.clone())))
+                    {
+                        RETIRED.with(|r| r.borrow_mut().push(old));
+                    }
                     start_clip(&ui, id, clip);
                 }
                 Err(e) => ui.set_notice(
