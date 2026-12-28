@@ -24,6 +24,7 @@ pub enum Command {
     },
     MicGain(f32),
     AutoGain(bool),
+    Monitor(Option<rtrb::Producer<f32>>),
 }
 
 #[derive(Debug)]
@@ -43,10 +44,27 @@ impl std::fmt::Display for EngineError {
     }
 }
 
+macro_rules! by_format {
+    ($fmt:expr, $build:ident, $($args:expr),*) => {
+        match $fmt {
+            SampleFormat::F32 => $build::<f32>($($args),*),
+            SampleFormat::F64 => $build::<f64>($($args),*),
+            SampleFormat::I16 => $build::<i16>($($args),*),
+            SampleFormat::I32 => $build::<i32>($($args),*),
+            SampleFormat::I8 => $build::<i8>($($args),*),
+            SampleFormat::U16 => $build::<u16>($($args),*),
+            SampleFormat::U8 => $build::<u8>($($args),*),
+            f => Err(EngineError::Stream(format!("unsupported sample format {f}"))),
+        }
+    };
+}
+
 pub struct Engine {
     _input: cpal::Stream,
     _output: cpal::Stream,
     commands: rtrb::Producer<Command>,
+    retired: rtrb::Consumer<rtrb::Producer<f32>>,
+    monitor: Option<cpal::Stream>,
     pub input_name: String,
     pub input_rate: u32,
     pub output_rate: u32,
@@ -57,6 +75,46 @@ pub struct Engine {
 impl Engine {
     pub fn send(&mut self, cmd: Command) {
         let _ = self.commands.push(cmd);
+    }
+
+    /// Plays what friends hear on `device` (name prefix, None for the default output).
+    pub fn start_monitor(&mut self, device: Option<&str>) -> Result<(), EngineError> {
+        self.stop_monitor();
+        let host = cpal::default_host();
+        let dev = match device {
+            Some(p) => find_output(&host, p).ok_or_else(|| EngineError::NoOutput(p.into()))?,
+            None => host
+                .default_output_device()
+                .ok_or_else(|| EngineError::NoOutput("default".into()))?,
+        };
+        let def = dev.default_output_config().map_err(stream_err)?;
+        let sup = choose_config(&dev, def, Some(self.output_rate), false);
+        let cfg = stream_config(&sup);
+        let (tx, rx) = rtrb::RingBuffer::<f32>::new(MicPath::ring_capacity(self.output_rate));
+        let ctx = MonitorCtx::new(rx, self.output_rate, cfg.sample_rate, cfg.channels as usize);
+        let stream = by_format!(
+            sup.sample_format(),
+            build_monitor,
+            &dev,
+            cfg,
+            ctx,
+            self.stats.clone()
+        )?;
+        stream.play().map_err(stream_err)?;
+        self.monitor = Some(stream);
+        self.send(Command::Monitor(Some(tx)));
+        Ok(())
+    }
+
+    pub fn stop_monitor(&mut self) {
+        if self.monitor.take().is_some() {
+            self.send(Command::Monitor(None));
+        }
+        while self.retired.pop().is_ok() {}
+    }
+
+    pub fn monitoring(&self) -> bool {
+        self.monitor.is_some()
     }
 }
 
@@ -219,6 +277,8 @@ struct OutputCtx {
     limiter: Limiter,
     level: Level,
     mic_level: Level,
+    monitor: Option<rtrb::Producer<f32>>,
+    retired: rtrb::Producer<rtrb::Producer<f32>>,
     channels: usize,
 }
 
@@ -244,6 +304,11 @@ impl OutputCtx {
                     }
                     self.auto_gain = on;
                 }
+                Command::Monitor(tx) => {
+                    if let Some(old) = std::mem::replace(&mut self.monitor, tx) {
+                        let _ = self.retired.push(old);
+                    }
+                }
             }
         }
         let ch = self.channels;
@@ -257,6 +322,9 @@ impl OutputCtx {
             self.mixer.mix_into(mono);
             self.limiter.process(mono);
             self.level.raise(peak(mono));
+            if let Some(tx) = &mut self.monitor {
+                feed(tx, mono);
+            }
             for (frame, s) in block.chunks_exact_mut(ch).zip(mono.iter()) {
                 frame.fill((*s).to_sample::<T>());
             }
@@ -265,23 +333,73 @@ impl OutputCtx {
     }
 }
 
-fn peak(buf: &[f32]) -> f32 {
-    buf.iter().fold(0.0f32, |m, s| m.max(s.abs()))
+/// Copies the final mix into the monitor ring; whatever does not fit is dropped.
+fn feed(tx: &mut rtrb::Producer<f32>, buf: &[f32]) {
+    let n = buf.len().min(tx.slots());
+    if let Ok(mut chunk) = tx.write_chunk(n) {
+        let (a, b) = chunk.as_mut_slices();
+        let (x, y) = buf[..n].split_at(a.len());
+        a.copy_from_slice(x);
+        b.copy_from_slice(y);
+        chunk.commit_all();
+    }
 }
 
-macro_rules! by_format {
-    ($fmt:expr, $build:ident, $($args:expr),*) => {
-        match $fmt {
-            SampleFormat::F32 => $build::<f32>($($args),*),
-            SampleFormat::F64 => $build::<f64>($($args),*),
-            SampleFormat::I16 => $build::<i16>($($args),*),
-            SampleFormat::I32 => $build::<i32>($($args),*),
-            SampleFormat::I8 => $build::<i8>($($args),*),
-            SampleFormat::U16 => $build::<u16>($($args),*),
-            SampleFormat::U8 => $build::<u8>($($args),*),
-            f => Err(EngineError::Stream(format!("unsupported sample format {f}"))),
+/// Consumer side of the monitor ring, resampled and drift-compensated to the monitor device.
+struct MonitorCtx {
+    rx: rtrb::Consumer<f32>,
+    path: MicPath,
+    mono: Box<[f32]>,
+    channels: usize,
+}
+
+impl MonitorCtx {
+    fn new(rx: rtrb::Consumer<f32>, in_rate: u32, out_rate: u32, channels: usize) -> Self {
+        Self {
+            rx,
+            path: MicPath::new(in_rate, out_rate, Arc::new(Stats::default())),
+            mono: vec![0.0; BLOCK].into(),
+            channels,
         }
-    };
+    }
+
+    fn run<T>(&mut self, data: &mut [T])
+    where
+        T: SizedSample + FromSample<f32>,
+    {
+        let ch = self.channels;
+        for block in data.chunks_mut(self.mono.len() * ch) {
+            let mono = &mut self.mono[..block.len() / ch];
+            self.path.process(&mut self.rx, mono, 1.0);
+            for (frame, s) in block.chunks_exact_mut(ch).zip(mono.iter()) {
+                frame.fill((*s).to_sample::<T>());
+            }
+        }
+    }
+}
+
+fn build_monitor<T>(
+    dev: &cpal::Device,
+    cfg: StreamConfig,
+    mut ctx: MonitorCtx,
+    stats: Arc<Stats>,
+) -> Result<cpal::Stream, EngineError>
+where
+    T: SizedSample + FromSample<f32>,
+{
+    dev.build_output_stream::<T, _, _>(
+        cfg,
+        move |data, _| ctx.run(data),
+        move |_| {
+            stats.stream_errors.fetch_add(1, Ordering::Relaxed);
+        },
+        None,
+    )
+    .map_err(stream_err)
+}
+
+fn peak(buf: &[f32]) -> f32 {
+    buf.iter().fold(0.0f32, |m, s| m.max(s.abs()))
 }
 
 fn build_input<T>(
@@ -355,6 +473,7 @@ pub fn start(opts: Options) -> Result<Engine, EngineError> {
     let playback = Arc::new(Playback::default());
     let (mic_tx, mic_rx) = rtrb::RingBuffer::<f32>::new(MicPath::ring_capacity(in_rate));
     let (cmd_tx, cmd_rx) = rtrb::RingBuffer::<Command>::new(256);
+    let (retired_tx, retired_rx) = rtrb::RingBuffer::<rtrb::Producer<f32>>::new(16);
 
     let in_ctx = InputCtx {
         tx: mic_tx,
@@ -380,6 +499,8 @@ pub fn start(opts: Options) -> Result<Engine, EngineError> {
         limiter: Limiter::new(out_rate),
         level,
         mic_level,
+        monitor: None,
+        retired: retired_tx,
         channels: out_cfg.channels as usize,
     };
 
@@ -400,6 +521,8 @@ pub fn start(opts: Options) -> Result<Engine, EngineError> {
         _input: input_stream,
         _output: output_stream,
         commands: cmd_tx,
+        retired: retired_rx,
+        monitor: None,
         input_rate: in_rate,
         output_rate: out_rate,
         stats,
@@ -409,7 +532,35 @@ pub fn start(opts: Options) -> Result<Engine, EngineError> {
 
 #[cfg(test)]
 mod tests {
+    use super::{feed, MonitorCtx};
     use cpal::Sample;
+
+    #[test]
+    fn monitor_follows_the_mix_across_rates() {
+        let (mut tx, rx) = rtrb::RingBuffer::<f32>::new(48000);
+        let mut mon = MonitorCtx::new(rx, 48000, 44100, 2);
+        let mut out = vec![0.0f32; 882];
+        let mut last = 0.0f32;
+        for i in 0..200 {
+            feed(&mut tx, &[0.25; 480]);
+            mon.run(&mut out);
+            if i > 50 {
+                assert!(out.as_chunks::<2>().0.iter().all(|[a, b]| a == b));
+                last = out[out.len() - 1];
+            }
+        }
+        assert!((last - 0.25).abs() < 0.01, "level {last}");
+    }
+
+    #[test]
+    fn feed_drops_what_does_not_fit() {
+        let (mut tx, mut rx) = rtrb::RingBuffer::<f32>::new(4);
+        feed(&mut tx, &[1.0, 2.0, 3.0]);
+        let _ = rx.pop();
+        feed(&mut tx, &[4.0, 5.0, 6.0]);
+        let got: Vec<f32> = std::iter::from_fn(|| rx.pop().ok()).collect();
+        assert_eq!(got, vec![2.0, 3.0, 4.0, 5.0]);
+    }
 
     #[test]
     fn converts_integer_formats_to_full_scale() {

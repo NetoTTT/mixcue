@@ -50,6 +50,41 @@ fn fill_mics(ui: &AppWindow, exclude: &[String]) {
     ui.set_mic_index(index);
 }
 
+/// Fills the output picker and returns the device to monitor on: the saved one if present,
+/// else the system default, else the first real device.
+fn fill_outputs(ui: &AppWindow) -> Option<mixcue_platform::OutputDevice> {
+    let (list, default) = mixcue_platform::monitor_outputs();
+    let saved = SETTINGS.with(|s| s.borrow().monitor_output.clone());
+    let index = saved
+        .and_then(|id| list.iter().position(|d| d.id == id))
+        .or_else(|| default.and_then(|id| list.iter().position(|d| d.id == id)))
+        .or((!list.is_empty()).then_some(0));
+    let model: Vec<SharedString> = list.iter().map(|d| d.name.as_str().into()).collect();
+    ui.set_outputs(ModelRc::new(VecModel::from(model)));
+    ui.set_output_index(index.map_or(-1, |i| i as i32));
+    index.map(|i| list[i].clone())
+}
+
+fn set_monitor(ui: &AppWindow, device: Option<mixcue_platform::OutputDevice>) {
+    let on = SETTINGS.with(|s| s.borrow().hear_myself);
+    let result = ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let e = e.as_mut()?;
+        if !on {
+            e.stop_monitor();
+            return None;
+        }
+        let d = device?;
+        let r = mixcue_platform::with_monitor_output(&d.id, |dev| e.start_monitor(dev));
+        Some(r.map_err(|err| (d.name, err.to_string())))
+    });
+    if let Some(Err((name, err))) = result {
+        ui.set_hear_myself(false);
+        save_settings(|s| s.hear_myself = false);
+        ui.set_notice(i18n::trf("Could not play your voice on {}: {}", &[&name, &err]).into());
+    }
+}
+
 #[derive(Clone, Default)]
 struct Levels {
     out: engine::Level,
@@ -89,6 +124,10 @@ fn start_engine(ui: &AppWindow, mic: &VirtualMic, level: &Levels) {
                 .into(),
             );
             ENGINE.with(|s| *s.borrow_mut() = Some(e));
+            if SETTINGS.with(|s| s.borrow().hear_myself) {
+                let device = fill_outputs(ui);
+                set_monitor(ui, device);
+            }
         }
         Err(e) => ui.set_status(i18n::trf("Audio could not start: {}", &[&e.to_string()]).into()),
     }
@@ -401,7 +440,27 @@ fn main() -> Result<(), slint::PlatformError> {
             || save_settings(|_| {}),
         );
     });
-    ui.on_hear_myself_toggled(|on| save_settings(|s| s.hear_myself = on));
+    let weak = ui.as_weak();
+    ui.on_hear_myself_toggled(move |on| {
+        let Some(ui) = weak.upgrade() else { return };
+        save_settings(|s| s.hear_myself = on);
+        let device = if on { fill_outputs(&ui) } else { None };
+        set_monitor(&ui, device);
+    });
+    let weak = ui.as_weak();
+    ui.on_output_selected(move |i| {
+        let Some(ui) = weak.upgrade() else { return };
+        let (list, _) = mixcue_platform::monitor_outputs();
+        let Some(name) = ui.get_outputs().row_data(i as usize) else {
+            return;
+        };
+        let Some(device) = list.into_iter().find(|d| d.name == name.as_str()) else {
+            return;
+        };
+        save_settings(|s| s.monitor_output = Some(device.id.clone()));
+        ui.set_output_index(i);
+        set_monitor(&ui, Some(device));
+    });
     let q = quiet.clone();
     ui.on_auto_gain_toggled(move |on| {
         send(Command::AutoGain(on));

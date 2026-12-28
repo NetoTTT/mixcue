@@ -105,6 +105,12 @@ msgstr "Parar tudo"
 msgid "Hear myself"
 msgstr "Ouvir minha voz"
 
+msgid "Default output"
+msgstr "Saída padrão"
+
+msgid "Could not play your voice on {}: {}"
+msgstr "Não foi possível tocar sua voz em {}: {}"
+
 msgid "Installing…"
 msgstr "Instalando…"
 

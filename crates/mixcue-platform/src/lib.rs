@@ -86,6 +86,24 @@ pub fn system_language() -> String {
     imp::system_language()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputDevice {
+    pub id: String,
+    pub name: String,
+}
+
+/// Real playback devices for hearing yourself (virtual cables and the MixCue sink left out),
+/// and the id of the system default among them.
+pub fn monitor_outputs() -> (Vec<OutputDevice>, Option<String>) {
+    imp::monitor_outputs()
+}
+
+/// Runs `open` with the audio device name prefix to open for `id` (None: the default output),
+/// with the process routed so the default output reaches `id` while it runs.
+pub fn with_monitor_output<R>(id: &str, open: impl FnOnce(Option<&str>) -> R) -> R {
+    imp::with_monitor_output(id, open)
+}
+
 /// Real microphones, leaving out any whose name starts with one of `exclude`.
 pub fn microphone_names(exclude: &[String]) -> Vec<String> {
     let mut v: Vec<String> = devices::input_names()

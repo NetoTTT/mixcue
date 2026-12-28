@@ -12,6 +12,7 @@ pub struct Settings {
     #[serde(skip_serializing)]
     pub mic_volume: Option<f32>,
     pub hear_myself: bool,
+    pub monitor_output: Option<String>,
 }
 
 impl Default for Settings {
@@ -24,6 +25,7 @@ impl Default for Settings {
             auto_gain: true,
             mic_volume: None,
             hear_myself: false,
+            monitor_output: None,
         }
     }
 }
@@ -89,6 +91,7 @@ mod tests {
             auto_gain: false,
             mic_volume: None,
             hear_myself: true,
+            monitor_output: Some("Headphones".into()),
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
     }

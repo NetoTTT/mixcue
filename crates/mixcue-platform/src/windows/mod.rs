@@ -127,6 +127,27 @@ pub fn install_virtual_mic(progress: &dyn Fn(InstallStep)) -> Result<VirtualMic,
 
 pub fn release_virtual_mic() {}
 
+pub fn monitor_outputs() -> (Vec<crate::OutputDevice>, Option<String>) {
+    let real: Vec<Endpoint> = endpoints::list(Flow::Render)
+        .into_iter()
+        .filter(|e| !is_virtual(e))
+        .collect();
+    let (console, _) = endpoints::defaults(Flow::Render);
+    let default = console.and_then(|id| real.iter().find(|e| e.id == id).map(|e| e.name.clone()));
+    let list = real
+        .into_iter()
+        .map(|e| crate::OutputDevice {
+            id: e.name.clone(),
+            name: e.name,
+        })
+        .collect();
+    (list, default)
+}
+
+pub fn with_monitor_output<R>(id: &str, open: impl FnOnce(Option<&str>) -> R) -> R {
+    open(Some(id))
+}
+
 pub fn vendor() -> Option<Vendor> {
     Some(vbcable::VENDOR)
 }

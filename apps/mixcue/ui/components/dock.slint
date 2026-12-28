@@ -9,11 +9,14 @@ export component Dock inherits Rectangle {
     in property <float> mic-level: 0;
     in property <bool> auto-gain: true;
     in property <bool> hear-myself;
+    in property <[string]> outputs;
+    in property <int> output-index: -1;
     in property <bool> default-mic;
     in property <bool> default-mic-available;
     callback mic-selected(int);
     callback mic-volume-changed(float);
     callback hear-myself-toggled(bool);
+    callback output-selected(int);
     callback auto-gain-toggled(bool);
     callback default-mic-toggled(bool);
     callback stop-all;
@@ -85,6 +88,15 @@ export component Dock inherits Rectangle {
                 on-dark: true;
                 checked: root.hear-myself;
                 toggled(on) => { root.hear-myself-toggled(on); }
+            }
+            if root.hear-myself: Picker {
+                min-width: 120px;
+                preferred-width: 180px;
+                max-width: 200px;
+                model: root.outputs;
+                current-index: root.output-index;
+                placeholder: @tr("Default output");
+                selected(i) => { root.output-selected(i); }
             }
             if root.default-mic-available: Toggle {
                 label: @tr("Use MixCue as the default microphone");

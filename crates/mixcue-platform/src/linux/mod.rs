@@ -136,6 +136,35 @@ pub fn release_virtual_mic() {
     }
 }
 
+pub fn monitor_outputs() -> (Vec<crate::OutputDevice>, Option<String>) {
+    let text = pactl(&["list", "sinks"]).unwrap_or_default();
+    let mut list: Vec<crate::OutputDevice> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if let Some(n) = line.strip_prefix("Name: ") {
+            list.push(crate::OutputDevice {
+                id: n.into(),
+                name: n.into(),
+            });
+        } else if let (Some(d), Some(last)) = (line.strip_prefix("Description: "), list.last_mut())
+        {
+            last.name = d.into();
+        }
+    }
+    list.retain(|d| d.id != SINK);
+    let default = pactl(&["get-default-sink"])
+        .map(|s| s.trim().to_string())
+        .filter(|s| list.iter().any(|d| &d.id == s));
+    (list, default)
+}
+
+/// cpal plays to "default", which libpulse resolves through PULSE_SINK when the stream opens.
+pub fn with_monitor_output<R>(id: &str, open: impl FnOnce(Option<&str>) -> R) -> R {
+    std::env::set_var("PULSE_SINK", id);
+    let r = open(None);
+    std::env::set_var("PULSE_SINK", SINK);
+    r
+}
+
 pub fn system_language() -> String {
     ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
