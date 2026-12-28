@@ -42,8 +42,10 @@ export component Sidebar inherits Rectangle {
     in property <int> total;
     in property <int> selected-list: -1;
     callback select-list(int);
+    in property <bool> settings-open;
     callback new-list();
-    width: 196px;
+    callback open-settings();
+    width: 176px;
     background: Theme.sidebar;
     Rectangle {
         x: parent.width - 1px;
@@ -63,13 +65,13 @@ export component Sidebar inherits Rectangle {
         ListRow {
             name: @tr("All sounds");
             count: root.total;
-            selected: root.selected-list < 0;
+            selected: !root.settings-open && root.selected-list < 0;
             clicked => { root.select-list(-1); }
         }
         for list in root.lists: ListRow {
             name: list.name;
             count: list.count;
-            selected: root.selected-list == list.id;
+            selected: !root.settings-open && root.selected-list == list.id;
             clicked => { root.select-list(list.id); }
         }
         Rectangle {
@@ -89,5 +91,38 @@ export component Sidebar inherits Rectangle {
             }
         }
         Rectangle { vertical-stretch: 1; }
+        Rectangle {
+            height: 32px;
+            border-radius: Theme.r-md;
+            background: root.settings-open ? Theme.panel : gear.has-hover ? Theme.hover : transparent;
+            border-width: root.settings-open ? 1px : 0px;
+            border-color: Theme.line;
+            gear := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open-settings(); }
+            }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("../assets/icons/settings.svg");
+                        width: 16px;
+                        height: 16px;
+                        colorize: Theme.ink;
+                    }
+                }
+                Text {
+                    text: @tr("Settings");
+                    color: Theme.ink;
+                    font-size: Theme.type-body;
+                    font-weight: root.settings-open ? 600 : 400;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
     }
 }

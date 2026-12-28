@@ -1,5 +1,5 @@
 import { Theme } from "../theme.slint";
-import { Button, Meter, Picker, Slider, Toggle } from "controls.slint";
+import { Button, Meter, Picker, Slider } from "controls.slint";
 
 export component Dock inherits Rectangle {
     in property <[string]> mics;
@@ -7,103 +7,63 @@ export component Dock inherits Rectangle {
     in property <float> mic-volume: 1;
     in property <string> mic-gain-text: "0 dB";
     in property <float> mic-level: 0;
-    in property <bool> auto-gain: true;
-    in property <bool> hear-myself;
-    in property <[string]> outputs;
-    in property <int> output-index: -1;
-    in property <bool> default-mic;
-    in property <bool> default-mic-available;
     callback mic-selected(int);
     callback mic-volume-changed(float);
-    callback hear-myself-toggled(bool);
-    callback output-selected(int);
-    callback auto-gain-toggled(bool);
-    callback default-mic-toggled(bool);
     callback stop-all;
     background: Theme.dock;
-    VerticalLayout {
+    HorizontalLayout {
         padding: Theme.s3;
         padding-left: Theme.s4;
         padding-right: Theme.s4;
-        spacing: Theme.s2;
-        HorizontalLayout {
-            spacing: Theme.s3;
-            Text {
-                text: @tr("MIC");
-                color: Theme.on-dock-muted;
-                font-family: Theme.mono;
-                font-size: Theme.type-caption;
-                vertical-alignment: center;
-            }
-            Picker {
-                min-width: 120px;
-                preferred-width: 220px;
-                max-width: 220px;
-                horizontal-stretch: 1;
-                model: root.mics;
-                current-index: root.mic-index;
-                placeholder: @tr("Default microphone");
-                selected(i) => { root.mic-selected(i); }
-            }
-            VerticalLayout {
-                alignment: center;
-                Slider {
-                    min-width: 72px;
-                    preferred-width: 110px;
-                    on-dark: true;
-                    value: root.mic-volume;
-                    changed(v) => { root.mic-volume-changed(v); }
-                }
-            }
-            Text {
-                text: root.mic-gain-text;
-                min-width: 52px;
-                color: Theme.on-dock-muted;
-                font-family: Theme.mono;
-                font-size: Theme.type-caption;
-                vertical-alignment: center;
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 1;
-                min-width: 40px;
-                Meter { level: root.mic-level; }
-            }
-            Button {
-                text: @tr("Stop all");
-                clicked => { root.stop-all(); }
+        spacing: Theme.s3;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: @image-url("../assets/icons/mic.svg");
+                width: 18px;
+                height: 18px;
+                colorize: Theme.on-dock-muted;
             }
         }
-        HorizontalLayout {
-            spacing: Theme.s5;
-            alignment: start;
-            Toggle {
-                label: @tr("Auto gain");
+        Picker {
+            min-width: 120px;
+            preferred-width: 220px;
+            max-width: 240px;
+            horizontal-stretch: 1;
+            model: root.mics;
+            current-index: root.mic-index;
+            placeholder: @tr("Default microphone");
+            selected(i) => { root.mic-selected(i); }
+        }
+        VerticalLayout {
+            alignment: center;
+            Slider {
+                min-width: 72px;
+                preferred-width: 110px;
                 on-dark: true;
-                checked: root.auto-gain;
-                toggled(on) => { root.auto-gain-toggled(on); }
+                value: root.mic-volume;
+                changed(v) => { root.mic-volume-changed(v); }
             }
-            Toggle {
-                label: @tr("Hear myself");
-                on-dark: true;
-                checked: root.hear-myself;
-                toggled(on) => { root.hear-myself-toggled(on); }
-            }
-            if root.hear-myself: Picker {
-                min-width: 120px;
-                preferred-width: 180px;
-                max-width: 200px;
-                model: root.outputs;
-                current-index: root.output-index;
-                placeholder: @tr("Default output");
-                selected(i) => { root.output-selected(i); }
-            }
-            if root.default-mic-available: Toggle {
-                label: @tr("Use MixCue as the default microphone");
-                on-dark: true;
-                checked: root.default-mic;
-                toggled(on) => { root.default-mic-toggled(on); }
-            }
+        }
+        Text {
+            text: root.mic-gain-text;
+            min-width: 52px;
+            color: Theme.on-dock-muted;
+            font-family: Theme.mono;
+            font-size: Theme.type-caption;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            min-width: 40px;
+            Meter { level: root.mic-level; }
+        }
+        Button {
+            text: @tr("Stop all");
+            icon: @image-url("../assets/icons/stop-all.svg");
+            on-dark: true;
+            clicked => { root.stop-all(); }
         }
     }
 }

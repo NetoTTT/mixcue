@@ -7,6 +7,7 @@ import { Banner } from "components/banner.slint";
 import { Sidebar } from "components/sidebar.slint";
 import { SoundRow, EmptyState } from "components/sounds.slint";
 import { Dock } from "components/dock.slint";
+import { SettingsView } from "components/settings.slint";
 
 export { MicState, TriggerMode, SoundItem, SoundList }
 
@@ -28,6 +29,9 @@ export component AppWindow inherits Window {
     in-out property <string> notice;
     in property <bool> rename-offer;
     in property <bool> renaming;
+    in property <bool> renamable;
+    in property <int> language-index;
+    in-out property <bool> settings-open;
     in-out property <bool> default-mic;
 
     in property <[SoundItem]> sounds;
@@ -64,61 +68,19 @@ export component AppWindow inherits Window {
     callback hear-myself-toggled(bool);
     callback output-selected(int);
     callback auto-gain-toggled(bool);
+    callback language-selected(int);
 
     VerticalLayout {
-        Rectangle {
-            height: 52px;
-            background: Theme.ink;
-            HorizontalLayout {
-                padding-left: Theme.s4;
-                padding-right: Theme.s4;
-                spacing: Theme.s3;
-                VerticalLayout {
-                    alignment: center;
-                    Image {
-                        source: @image-url("assets/logo-color-ink.svg");
-                        width: 28px;
-                        height: 28px;
-                    }
-                }
-                Text {
-                    text: "MixCue";
-                    color: Theme.on-dock;
-                    font-size: Theme.type-title;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                }
-                Rectangle { horizontal-stretch: 1; }
-                if root.mic-state == MicState.ready: HorizontalLayout {
-                    spacing: Theme.s2;
-                    VerticalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 8px;
-                            height: 8px;
-                            border-radius: 4px;
-                            background: Theme.signal;
-                        }
-                    }
-                    Text {
-                        text: root.mic-name;
-                        color: Theme.on-dock-muted;
-                        font-family: Theme.mono;
-                        font-size: Theme.type-caption;
-                        vertical-alignment: center;
-                    }
-                }
-            }
-        }
-
         HorizontalLayout {
             vertical-stretch: 1;
             Sidebar {
                 lists: root.lists;
                 total: root.total-sounds;
                 selected-list: root.selected-list;
-                select-list(id) => { root.select-list(id); }
+                settings-open: root.settings-open;
+                select-list(id) => { root.settings-open = false; root.select-list(id); }
                 new-list => { root.new-list(); }
+                open-settings => { root.settings-open = true; }
             }
             VerticalLayout {
                 horizontal-stretch: 1;
@@ -141,11 +103,9 @@ export component AppWindow inherits Window {
                     tone: Theme.error-soft;
                     text: @tr("Could not create the virtual microphone on this system.");
                 }
-                if root.mic-state != MicState.installing && root.status != "": Text {
+                if root.mic-state != MicState.installing && root.status != "": Banner {
+                    tone: Theme.error-soft;
                     text: root.status;
-                    color: Theme.muted;
-                    font-size: Theme.type-caption;
-                    wrap: word-wrap;
                 }
                 if root.mic-state == MicState.ready && root.rename-offer: Banner {
                     text: @tr("Apps like Discord list the virtual mic as \"VB-Audio Virtual Cable\". Rename it to \"MixCue Input (VBC)\"? Windows will ask for administrator permission once.");
@@ -161,7 +121,29 @@ export component AppWindow inherits Window {
                     dismissed => { root.notice = ""; }
                 }
 
-                HorizontalLayout {
+                if root.settings-open: SettingsView {
+                    vertical-stretch: 1;
+                    mic-state: root.mic-state;
+                    mic-name: root.mic-name;
+                    renamable: root.renamable;
+                    renaming: root.renaming;
+                    auto-gain: root.auto-gain;
+                    hear-myself: root.hear-myself;
+                    outputs: root.outputs;
+                    output-index: root.output-index;
+                    default-mic: root.default-mic;
+                    language-index: root.language-index;
+                    close => { root.settings-open = false; }
+                    install-mic => { root.install-mic(); }
+                    rename-mic => { root.rename-mic(); }
+                    auto-gain-toggled(on) => { root.auto-gain = on; root.auto-gain-toggled(on); }
+                    output-selected(i) => { root.output-selected(i); }
+                    hear-myself-toggled(on) => { root.hear-myself = on; root.hear-myself-toggled(on); }
+                    default-mic-toggled(on) => { root.default-mic = on; root.default-mic-toggled(on); }
+                    language-selected(i) => { root.language-selected(i); }
+                }
+
+                if !root.settings-open: HorizontalLayout {
                     spacing: Theme.s3;
                     Text {
                         text: @tr("Sounds");
@@ -180,7 +162,7 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                Rectangle {
+                if !root.settings-open: Rectangle {
                     vertical-stretch: 1;
                     background: Theme.panel;
                     border-radius: Theme.r-lg;
@@ -214,18 +196,8 @@ export component AppWindow inherits Window {
             mic-volume: root.mic-volume;
             mic-gain-text: root.mic-gain-text;
             mic-level: root.mic-level;
-            auto-gain: root.auto-gain;
-            hear-myself: root.hear-myself;
-            outputs: root.outputs;
-            output-index: root.output-index;
-            default-mic: root.default-mic;
-            default-mic-available: root.mic-state == MicState.ready;
             mic-selected(i) => { root.mic-selected(i); }
             mic-volume-changed(v) => { root.mic-volume = v; root.mic-volume-changed(v); }
-            auto-gain-toggled(on) => { root.auto-gain = on; root.auto-gain-toggled(on); }
-            output-selected(i) => { root.output-selected(i); }
-            hear-myself-toggled(on) => { root.hear-myself = on; root.hear-myself-toggled(on); }
-            default-mic-toggled(on) => { root.default-mic = on; root.default-mic-toggled(on); }
             stop-all => { root.stop-all(); }
         }
     }

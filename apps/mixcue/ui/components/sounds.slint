@@ -40,12 +40,17 @@ export component SoundRow inherits Rectangle {
                         if root.sound.playing { root.stop(root.sound.id); } else { root.play(root.sound.id); }
                     }
                 }
-                Text {
-                    text: root.sound.playing ? "■" : "▶";
-                    color: root.sound.playing ? Theme.signal-ink : Theme.ink;
-                    font-size: Theme.type-caption;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                if !root.sound.playing: Image {
+                    source: @image-url("../assets/icons/play.svg");
+                    width: 16px;
+                    height: 16px;
+                    colorize: Theme.ink;
+                }
+                if root.sound.playing: Image {
+                    source: @image-url("../assets/icons/pause-live.svg");
+                    width: 16px;
+                    height: 16px;
+                    colorize: Theme.signal-ink;
                 }
             }
         }
@@ -78,7 +83,7 @@ export component SoundRow inherits Rectangle {
         VerticalLayout {
             alignment: center;
             Slider {
-                width: 96px;
+                width: 80px;
                 value: root.sound.volume;
                 changed(v) => { root.set-volume(root.sound.id, v); }
             }

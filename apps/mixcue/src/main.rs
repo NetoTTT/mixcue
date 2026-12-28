@@ -122,13 +122,7 @@ fn start_engine(ui: &AppWindow, mic: &VirtualMic, level: &Levels) {
     };
     match engine::start(opts) {
         Ok(e) => {
-            ui.set_status(
-                i18n::trf(
-                    "Your microphone ({}) is being sent through MixCue.",
-                    &[&e.input_name],
-                )
-                .into(),
-            );
+            ui.set_status(SharedString::new());
             ENGINE.with(|s| *s.borrow_mut() = Some(e));
             if SETTINGS.with(|s| s.borrow().hear_myself) {
                 let device = fill_outputs(ui);
@@ -151,7 +145,9 @@ fn show_mic(ui: &AppWindow, mic: &VirtualMic, level: &Levels) {
             ui.set_mic_state(MicState::Ready);
             ui.set_mic_name(source.into());
             let dismissed = SETTINGS.with(|s| s.borrow().rename_mic_dismissed);
-            ui.set_rename_offer(!dismissed && mixcue_platform::virtual_mic_renamable());
+            let renamable = mixcue_platform::virtual_mic_renamable();
+            ui.set_renamable(renamable);
+            ui.set_rename_offer(!dismissed && renamable);
             fill_mics(ui, exclude_inputs);
             start_engine(ui, mic, level);
             if let Some(name) = moved_output {
@@ -251,6 +247,7 @@ fn rename_mic(ui: &AppWindow) {
             match result {
                 Ok(true) => {
                     ui.set_rename_offer(false);
+                    ui.set_renamable(false);
                     ui.set_notice(
                         tr("Renamed. Restart Discord or other apps to see the new name.").into(),
                     );
@@ -413,6 +410,12 @@ fn open_url(url: &str) {
     let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
 
+const LANGUAGES: [&str; 3] = ["auto", i18n::LANGS[0], i18n::LANGS[1]];
+
+fn apply_language(setting: &str) {
+    i18n::apply(i18n::resolve(setting, &mixcue_platform::system_language()));
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(code) = mixcue_platform::run_elevated_task(&args) {
@@ -420,7 +423,9 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     i18n::init();
     let ui = AppWindow::new()?;
-    i18n::apply(i18n::resolve("auto", &mixcue_platform::system_language()));
+    let language = SETTINGS.with(|s| s.borrow().language.clone());
+    apply_language(&language);
+    ui.set_language_index(LANGUAGES.iter().position(|l| *l == language).unwrap_or(0) as i32);
 
     let level = Levels::default();
     let quiet = Rc::new(RefCell::new(QuietWatch::default()));
@@ -660,6 +665,13 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         },
     );
+    ui.on_language_selected(move |i| {
+        let Some(code) = LANGUAGES.get(i as usize) else {
+            return;
+        };
+        apply_language(code);
+        save_settings(|s| s.language = code.to_string());
+    });
     let weak = ui.as_weak();
     ui.on_default_mic_toggled(move |on| {
         if let Some(ui) = weak.upgrade() {

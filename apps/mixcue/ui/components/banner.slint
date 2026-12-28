@@ -43,12 +43,11 @@ export component Banner inherits Rectangle {
                 mouse-cursor: pointer;
                 clicked => { root.dismissed(); }
             }
-            Text {
-                text: "×";
-                color: Theme.muted;
-                font-size: Theme.type-title;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            Image {
+                source: @image-url("../assets/icons/close.svg");
+                width: 14px;
+                height: 14px;
+                colorize: Theme.muted;
             }
         }
     }

@@ -14,6 +14,7 @@ pub struct Settings {
     pub hear_myself: bool,
     pub monitor_output: Option<String>,
     pub rename_mic_dismissed: bool,
+    pub language: String,
 }
 
 impl Default for Settings {
@@ -28,6 +29,7 @@ impl Default for Settings {
             hear_myself: false,
             monitor_output: None,
             rename_mic_dismissed: false,
+            language: "auto".into(),
         }
     }
 }
@@ -95,6 +97,7 @@ mod tests {
             hear_myself: true,
             monitor_output: Some("Headphones".into()),
             rename_mic_dismissed: true,
+            language: "pt".into(),
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
     }

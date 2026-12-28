@@ -3,9 +3,6 @@ msgstr ""
 "Language: pt_BR\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 
-msgid "Virtual microphone ready. In Discord or your game, choose \"{}\" as the microphone."
-msgstr "Microfone virtual pronto. No Discord ou no jogo, escolha \"{}\" como microfone."
-
 msgid "Could not create the virtual microphone on this system."
 msgstr "Não foi possível criar o microfone virtual neste sistema."
 
@@ -48,9 +45,6 @@ msgstr "Falha no download: {}"
 msgid "Installation failed: {}"
 msgstr "Falha na instalação: {}"
 
-msgid "Your microphone ({}) is being sent through MixCue."
-msgstr "Seu microfone ({}) está passando pelo MixCue."
-
 msgid "Audio could not start: {}"
 msgstr "Não foi possível iniciar o áudio: {}"
 
@@ -92,9 +86,6 @@ msgstr "Adicione arquivos de áudio do seu computador."
 
 msgid "Add sounds"
 msgstr "Adicionar sons"
-
-msgid "MIC"
-msgstr "MIC"
 
 msgid "Default microphone"
 msgstr "Microfone padrão"
@@ -161,3 +152,27 @@ msgstr "O Windows não aceitou o novo nome."
 
 msgid "Rename cancelled."
 msgstr "Renomeação cancelada."
+
+msgid "Settings"
+msgstr "Configurações"
+
+msgid "AUDIO"
+msgstr "ÁUDIO"
+
+msgid "VIRTUAL MICROPHONE"
+msgstr "MICROFONE VIRTUAL"
+
+msgid "GENERAL"
+msgstr "GERAL"
+
+msgid "Language"
+msgstr "Idioma"
+
+msgid "Auto"
+msgstr "Automático"
+
+msgid "Not installed"
+msgstr "Não instalado"
+
+msgid "Using Discord? Turn off Noise Suppression (Krisp), Echo Cancellation and Automatic Gain Control for the MixCue microphone, or sounds will be cut."
+msgstr "Usa o Discord? Desative a Supressão de ruído (Krisp), o Cancelamento de eco e o Controle automático de ganho para o microfone do MixCue, senão os sons serão cortados."

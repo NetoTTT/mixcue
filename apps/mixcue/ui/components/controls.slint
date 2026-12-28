@@ -5,9 +5,10 @@ export component Button inherits Rectangle {
     in property <bool> primary: false;
     in property <bool> on-dark: false;
     in property <bool> enabled: true;
+    in property <image> icon;
     callback clicked;
     height: 30px;
-    min-width: label.preferred-width + 24px;
+    min-width: content.preferred-width + 24px;
     border-radius: Theme.r-md;
     border-width: root.primary ? 0px : 1px;
     border-color: root.on-dark ? Theme.dock-line : Theme.line-strong;
@@ -20,13 +21,26 @@ export component Button inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
-    label := Text {
-        text: root.text;
-        font-size: Theme.type-body;
-        font-weight: 600;
-        color: !root.enabled ? Theme.faint : root.primary ? Theme.signal-ink : root.on-dark ? Theme.on-dock : Theme.ink;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    property <color> fg: !root.enabled ? Theme.faint : root.primary ? Theme.signal-ink : root.on-dark ? Theme.on-dock : Theme.ink;
+    content := HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.icon;
+                width: 16px;
+                height: 16px;
+                colorize: root.fg;
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: Theme.type-body;
+            font-weight: 600;
+            color: root.fg;
+            vertical-alignment: center;
+        }
     }
 }
 
@@ -134,8 +148,8 @@ export component Meter inherits Rectangle {
 export component Keycap inherits Rectangle {
     in property <string> text;
     callback clicked;
-    min-width: 76px;
-    height: 26px;
+    width: 112px;
+    height: 28px;
     border-radius: Theme.r-sm;
     border-width: 1px;
     border-color: Theme.line-strong;
@@ -146,23 +160,37 @@ export component Keycap inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
-    Text {
-        text: root.text == "" ? @tr("Assign key") : root.text;
-        color: root.text == "" ? Theme.faint : Theme.ink;
-        font-family: Theme.mono;
-        font-size: Theme.type-caption;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        alignment: center;
+        if root.text == "": VerticalLayout {
+            alignment: center;
+            Image {
+                source: @image-url("../assets/icons/hotkey-add.svg");
+                width: 14px;
+                height: 14px;
+                colorize: Theme.faint;
+            }
+        }
+        Text {
+            text: root.text == "" ? @tr("Assign key") : root.text;
+            color: root.text == "" ? Theme.faint : Theme.ink;
+            font-family: root.text == "" ? Theme.font : Theme.mono;
+            font-size: Theme.type-caption;
+            vertical-alignment: center;
+            overflow: elide;
+        }
     }
 }
 
 export component ModeChip inherits Rectangle {
     in property <TriggerMode> mode;
     callback clicked;
-    width: 76px;
-    height: 22px;
-    border-radius: 11px;
+    width: 116px;
+    height: 28px;
+    border-radius: 14px;
     border-width: 1px;
     border-color: Theme.line-strong;
     background: touch.has-hover ? Theme.hover : transparent;
@@ -170,13 +198,30 @@ export component ModeChip inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
-    Text {
-        text: root.mode == TriggerMode.hold ? @tr("Hold") : root.mode == TriggerMode.toggle ? @tr("Toggle") : @tr("One-shot");
-        color: Theme.muted;
-        font-family: Theme.mono;
-        font-size: Theme.type-caption;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        alignment: center;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                source: root.mode == TriggerMode.hold ? @image-url("../assets/icons/hold.svg")
+                    : root.mode == TriggerMode.toggle ? @image-url("../assets/icons/toggle.svg")
+                    : @image-url("../assets/icons/one-shot.svg");
+                width: 14px;
+                height: 14px;
+                colorize: Theme.muted;
+            }
+        }
+        Text {
+            text: root.mode == TriggerMode.hold ? @tr("Hold") : root.mode == TriggerMode.toggle ? @tr("Toggle") : @tr("One-shot");
+            color: Theme.muted;
+            font-size: Theme.type-caption;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
     }
 }
 
@@ -184,13 +229,15 @@ export component Picker inherits Rectangle {
     in property <[string]> model;
     in property <int> current-index: -1;
     in property <string> placeholder;
+    in property <bool> on-dark: true;
     callback selected(int);
+    property <length> list-height: min(root.model.length, 8) * 28px + 10px;
     height: 30px;
     min-width: 160px;
     border-radius: Theme.r-md;
     border-width: 1px;
-    border-color: Theme.dock-line;
-    background: touch.has-hover ? #2c302a : #262a24;
+    border-color: root.on-dark ? Theme.dock-line : Theme.line-strong;
+    background: root.on-dark ? (touch.has-hover ? #2c302a : #262a24) : (touch.has-hover ? Theme.hover : Theme.key);
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { popup.show(); }
@@ -201,7 +248,7 @@ export component Picker inherits Rectangle {
         spacing: 8px;
         Text {
             text: root.current-index >= 0 && root.current-index < root.model.length ? root.model[root.current-index] : root.placeholder;
-            color: Theme.on-dock;
+            color: root.on-dark ? Theme.on-dock : Theme.ink;
             font-size: Theme.type-body;
             vertical-alignment: center;
             overflow: elide;
@@ -209,16 +256,16 @@ export component Picker inherits Rectangle {
         }
         Text {
             text: "▾";
-            color: Theme.on-dock-muted;
+            color: root.on-dark ? Theme.on-dock-muted : Theme.muted;
             font-size: Theme.type-body;
             vertical-alignment: center;
         }
     }
     popup := PopupWindow {
         x: 0;
-        y: -(min(root.model.length, 8) * 28px + 10px);
+        y: root.on-dark ? -root.list-height : root.height + 2px;
         width: root.width;
-        height: min(root.model.length, 8) * 28px + 10px;
+        height: root.list-height;
         Rectangle {
             background: Theme.dock;
             border-radius: Theme.r-md;
