@@ -260,3 +260,12 @@ msgstr "Excluir a lista {}? Os sons continuam no MixCue."
 
 msgid "Playback mode. Click to change."
 msgstr "Modo de reprodução. Clique para trocar."
+
+msgid "Hear sounds"
+msgstr "Ouvir sons"
+
+msgid "Hear sounds: also play them on your output"
+msgstr "Ouvir sons: também tocar na sua saída"
+
+msgid "Could not play sounds on {}: {}"
+msgstr "Não foi possível tocar os sons em {}: {}"

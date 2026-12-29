@@ -7,6 +7,8 @@ export component Dock inherits Rectangle {
     in property <float> mic-volume: 1;
     in property <string> mic-gain-text: "0 dB";
     in property <float> mic-level: 0;
+    in property <bool> hear-sounds;
+    callback hear-sounds-toggled(bool);
     callback mic-selected(int);
     callback mic-volume-changed(float);
     callback stop-all;
@@ -16,6 +18,45 @@ export component Dock inherits Rectangle {
         padding-left: Theme.s4;
         padding-right: Theme.s4;
         spacing: Theme.s3;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 30px;
+                height: 30px;
+                border-radius: Theme.r-md;
+                border-width: 1px;
+                border-color: root.hear-sounds ? Theme.signal : Theme.dock-line;
+                background: root.hear-sounds ? Theme.signal : hear.has-hover ? #2c302a : Theme.dock;
+                hear := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.hear-sounds-toggled(!root.hear-sounds); }
+                }
+                accessible-role: checkbox;
+                accessible-checked: root.hear-sounds;
+                accessible-label: @tr("Hear sounds");
+                Image {
+                    source: @image-url("../assets/icons/hear-sounds.svg");
+                    width: 16px;
+                    height: 16px;
+                    colorize: root.hear-sounds ? Theme.signal-ink : Theme.on-dock;
+                }
+                if hear.has-hover: Rectangle {
+                    x: 0px;
+                    y: -self.height - 6px;
+                    width: tip.preferred-width + 12px;
+                    height: tip.preferred-height + 8px;
+                    border-radius: Theme.r-sm;
+                    background: Theme.dock;
+                    border-width: 1px;
+                    border-color: Theme.dock-line;
+                    tip := Text {
+                        text: @tr("Hear sounds: also play them on your output");
+                        color: Theme.on-dock;
+                        font-size: Theme.type-caption;
+                    }
+                }
+            }
+        }
         VerticalLayout {
             alignment: center;
             Image {

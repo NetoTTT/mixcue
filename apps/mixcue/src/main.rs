@@ -73,23 +73,79 @@ fn fill_outputs(ui: &AppWindow) -> Option<mixcue_platform::OutputDevice> {
 }
 
 fn set_monitor(ui: &AppWindow, device: Option<mixcue_platform::OutputDevice>) {
-    let on = SETTINGS.with(|s| s.borrow().hear_myself);
+    let (mic, sounds) = SETTINGS.with(|s| {
+        let s = s.borrow();
+        (s.hear_myself, s.hear_sounds)
+    });
     let result = ENGINE.with(|e| {
         let mut e = e.borrow_mut();
         let e = e.as_mut()?;
-        if !on {
+        if !mic && !sounds {
             e.stop_monitor();
             return None;
         }
         let d = device?;
-        let r = mixcue_platform::with_monitor_output(&d.id, |dev| e.start_monitor(dev));
+        let r =
+            mixcue_platform::with_monitor_output(&d.id, |dev| e.start_monitor(dev, mic, sounds));
         Some(r.map_err(|err| (d.name, err.to_string())))
     });
     if let Some(Err((name, err))) = result {
         ui.set_hear_myself(false);
-        save_settings(|s| s.hear_myself = false);
-        ui.set_notice(i18n::trf("Could not play your voice on {}: {}", &[&name, &err]).into());
+        ui.set_hear_sounds(false);
+        save_settings(|s| {
+            s.hear_myself = false;
+            s.hear_sounds = false;
+        });
+        let text = if mic {
+            "Could not play your voice on {}: {}"
+        } else {
+            "Could not play sounds on {}: {}"
+        };
+        ui.set_notice(i18n::trf(text, &[&name, &err]).into());
     }
+}
+
+fn monitor_wanted() -> bool {
+    SETTINGS.with(|s| {
+        let s = s.borrow();
+        s.hear_myself || s.hear_sounds
+    })
+}
+
+fn clear_playing(ui: &AppWindow) {
+    STARTED.with(|s| s.borrow_mut().clear());
+    with_sounds(ui, |model| {
+        for i in 0..model.row_count() {
+            let mut s = model.row_data(i).unwrap();
+            if s.playing {
+                s.playing = false;
+                s.progress = 0.0;
+                model.set_row_data(i, s);
+            }
+        }
+    });
+}
+
+/// Rebuilds the audio engine when its streams died (device lost, audio service restarted,
+/// sleep) or retries a failed start, reopening the same selected microphone.
+fn watchdog(ui: &AppWindow, level: &Levels, ticks: u32) {
+    if ui.get_renaming() {
+        return;
+    }
+    let Some(mic) = MIC.with(|m| m.borrow().clone()) else {
+        return;
+    };
+    if !matches!(mic, VirtualMic::Ready { .. }) {
+        return;
+    }
+    match ENGINE.with(|e| e.borrow_mut().as_mut().map(Engine::stalled)) {
+        Some(false) => return,
+        None if ticks % 8 != 0 => return,
+        _ => {}
+    }
+    ENGINE.with(|e| e.borrow_mut().take());
+    clear_playing(ui);
+    start_engine(ui, &mic, level);
 }
 
 #[derive(Clone, Default)]
@@ -125,7 +181,7 @@ fn start_engine(ui: &AppWindow, mic: &VirtualMic, level: &Levels) {
         Ok(e) => {
             ui.set_status(SharedString::new());
             ENGINE.with(|s| *s.borrow_mut() = Some(e));
-            if SETTINGS.with(|s| s.borrow().hear_myself) {
+            if monitor_wanted() {
                 let device = fill_outputs(ui);
                 set_monitor(ui, device);
             }
@@ -440,6 +496,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_mic_gain_text(gain::db_label(s.mic_gain_db).into());
         ui.set_auto_gain(s.auto_gain);
         ui.set_hear_myself(s.hear_myself);
+        ui.set_hear_sounds(s.hear_sounds);
     });
     show_mic(&ui, &mixcue_platform::ensure_virtual_mic(), &level);
 
@@ -498,7 +555,22 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_hear_myself_toggled(move |on| {
         let Some(ui) = weak.upgrade() else { return };
         save_settings(|s| s.hear_myself = on);
-        let device = if on { fill_outputs(&ui) } else { None };
+        let device = if monitor_wanted() {
+            fill_outputs(&ui)
+        } else {
+            None
+        };
+        set_monitor(&ui, device);
+    });
+    let weak = ui.as_weak();
+    ui.on_hear_sounds_toggled(move |on| {
+        let Some(ui) = weak.upgrade() else { return };
+        save_settings(|s| s.hear_sounds = on);
+        let device = if monitor_wanted() {
+            fill_outputs(&ui)
+        } else {
+            None
+        };
         set_monitor(&ui, device);
     });
     let weak = ui.as_weak();
@@ -628,11 +700,15 @@ fn main() -> Result<(), slint::PlatformError> {
     let idle = slint::Timer::default();
     let weak = ui.as_weak();
     let f = fast.clone();
+    let mut ticks = 0u32;
+    let wl = level.clone();
     idle.start(
         slint::TimerMode::Repeated,
         Duration::from_millis(250),
         move || {
             let Some(ui) = weak.upgrade() else { return };
+            ticks = ticks.wrapping_add(1);
+            watchdog(&ui, &wl, ticks);
             let watching = ENGINE.with(|e| e.borrow().is_some())
                 && SETTINGS.with(|s| {
                     let s = s.borrow();
