@@ -308,3 +308,18 @@ msgstr "Mover para o canto"
 
 msgid "Drag the icon to where you want it, then save."
 msgstr "Arraste o ícone para onde quiser e depois salve."
+
+msgid "Screen"
+msgstr "Tela"
+
+msgid "Follow active window"
+msgstr "Seguir a janela ativa"
+
+msgid "Screen {} ({} x {})"
+msgstr "Tela {} ({} x {})"
+
+msgid "Screen {} ({} x {}, main)"
+msgstr "Tela {} ({} x {}, principal)"
+
+msgid "Disconnected screen"
+msgstr "Tela desconectada"

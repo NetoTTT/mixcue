@@ -106,7 +106,13 @@ mod tests {
                 mode: crate::overlay::OverlayMode::Always,
                 size: 64,
                 opacity: 50,
-                position: Some((-20, 300)),
+                screen: crate::overlay::OverlayScreen::Fixed(r"\\.\DISPLAY2".into()),
+                anchor: crate::overlay::Anchor {
+                    corner: crate::overlay::Corner::TopLeft,
+                    dx: 20,
+                    dy: 300,
+                },
+                position: None,
             },
         };
         assert_eq!(Settings::parse(&s.to_text()), s);

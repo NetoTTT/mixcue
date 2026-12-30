@@ -11,7 +11,8 @@ use mixcue_core::decode::{self, DecodeError};
 use mixcue_core::engine::{self, Command, Engine};
 use mixcue_core::gain::{self, QuietWatch};
 use mixcue_core::overlay::{
-    OverlayMode, OverlaySettings, MAX_OPACITY, MAX_SIZE, MIN_OPACITY, MIN_SIZE,
+    Monitor, OverlayMode, OverlayScreen, OverlaySettings, MAX_OPACITY, MAX_SIZE, MIN_OPACITY,
+    MIN_SIZE,
 };
 use mixcue_core::Settings;
 use mixcue_platform::{InstallError, InstallStep, VirtualMic};
@@ -56,6 +57,7 @@ fn fill_mics(ui: &AppWindow, exclude: &[String]) {
 }
 
 thread_local! {
+    static SCREENS: RefCell<Vec<Monitor>> = const { RefCell::new(Vec::new()) };
     static OUTPUTS: std::cell::RefCell<Vec<mixcue_platform::OutputDevice>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -322,6 +324,35 @@ fn show_overlay_settings(ui: &AppWindow, o: &OverlaySettings) {
     ui.set_overlay_size_text(format!("{} px", o.size()).into());
     ui.set_overlay_opacity(to_slider(o.opacity(), MIN_OPACITY, MAX_OPACITY));
     ui.set_overlay_opacity_text(format!("{}%", o.opacity()).into());
+    let mut labels: Vec<SharedString> = vec![tr("Follow active window").into()];
+    let current = SCREENS.with(|m| {
+        let mons = m.borrow();
+        for (i, m) in mons.iter().enumerate() {
+            let (n, w, h) = (
+                (i + 1).to_string(),
+                m.area.w.to_string(),
+                m.area.h.to_string(),
+            );
+            let label = if m.primary {
+                i18n::trf("Screen {} ({} x {}, main)", &[&n, &w, &h])
+            } else {
+                i18n::trf("Screen {} ({} x {})", &[&n, &w, &h])
+            };
+            labels.push(label.into());
+        }
+        match &o.screen {
+            OverlayScreen::Follow => 0,
+            OverlayScreen::Fixed(id) => match mons.iter().position(|m| &m.id == id) {
+                Some(i) => i + 1,
+                None => {
+                    labels.push(tr("Disconnected screen").into());
+                    labels.len() - 1
+                }
+            },
+        }
+    });
+    ui.set_overlay_screens(ModelRc::new(VecModel::from(labels)));
+    ui.set_overlay_screen(current as i32);
 }
 
 fn change_overlay(ui: &AppWindow, save: bool, f: impl FnOnce(&mut OverlaySettings)) {
@@ -492,8 +523,31 @@ fn main() -> Result<(), slint::PlatformError> {
     show_mic(&ui, &mixcue_platform::ensure_virtual_mic(), &level);
     ui.set_overlay_available(overlay::available());
     let overlay_settings = SETTINGS.with(|s| s.borrow().overlay.clone());
-    show_overlay_settings(&ui, &overlay_settings);
-    overlay::init(overlay_settings, ui.window().scale_factor(), any_playing);
+    if let Some(o) = overlay::init(overlay_settings, ui.window().scale_factor(), any_playing) {
+        save_settings(|s| s.overlay = o);
+    }
+    let weak = ui.as_weak();
+    overlay::on_monitors(move |mons| {
+        SCREENS.with(|m| *m.borrow_mut() = mons);
+        if let Some(ui) = weak.upgrade() {
+            show_overlay_settings(&ui, &SETTINGS.with(|s| s.borrow().overlay.clone()));
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_overlay_screen_selected(move |i| {
+        let Some(ui) = weak.upgrade() else { return };
+        let Some(i) = usize::try_from(i).ok() else {
+            return;
+        };
+        let screen = match i.checked_sub(1) {
+            None => OverlayScreen::Follow,
+            Some(i) => match SCREENS.with(|m| m.borrow().get(i).map(|m| m.id.clone())) {
+                Some(id) => OverlayScreen::Fixed(id),
+                None => return,
+            },
+        };
+        change_overlay(&ui, true, |o| o.screen = screen);
+    });
     let overlay_save = Rc::new(slint::Timer::default());
     let weak = ui.as_weak();
     ui.on_overlay_enabled_toggled(move |on| {
@@ -543,8 +597,11 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_overlay_adjust(move |on| {
         let Some(ui) = weak.upgrade() else { return };
         ui.set_overlay_adjusting(on);
-        if let Some(pos) = overlay::set_adjusting(on) {
-            change_overlay(&ui, true, |o| o.position = Some(pos));
+        if let Some(p) = overlay::set_adjusting(on) {
+            change_overlay(&ui, true, |o| {
+                o.anchor = p.anchor;
+                o.screen = p.screen;
+            });
         }
     });
     let weak = ui.as_weak();
@@ -552,8 +609,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let Some(ui) = weak.upgrade() else { return };
         overlay::set_adjusting(false);
         ui.set_overlay_adjusting(false);
-        if let Some(pos) = overlay::corner_position(i) {
-            change_overlay(&ui, true, |o| o.position = Some(pos));
+        if let Some(anchor) = overlay::corner_anchor(i) {
+            change_overlay(&ui, true, |o| o.anchor = anchor);
         }
     });
 

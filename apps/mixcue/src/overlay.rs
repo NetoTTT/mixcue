@@ -1,5 +1,6 @@
 use mixcue_core::overlay::{
-    clamp_position, Corner, OverlayMode, OverlaySettings, PlayingState, Rect, DEBOUNCE,
+    monitor_at, Anchor, Corner, Monitor, OverlayMode, OverlayScreen, OverlaySettings, PlayingState,
+    Rect, DEBOUNCE,
 };
 use mixcue_platform::Overlay;
 use resvg::tiny_skia::{Paint, PathBuilder, Pixmap, Stroke, Transform};
@@ -23,6 +24,8 @@ struct Ctl {
     window: Option<Overlay>,
     settings: OverlaySettings,
     scale: f32,
+    active: Option<String>,
+    known: Vec<Monitor>,
     state: PlayingState,
     adjusting: bool,
     source: fn() -> bool,
@@ -33,22 +36,39 @@ struct Ctl {
     step: u8,
 }
 
+type MonitorsListener = Box<dyn Fn(Vec<Monitor>)>;
+
 thread_local! {
     static CTL: RefCell<Option<Ctl>> = const { RefCell::new(None) };
     static CHECK: slint::Timer = slint::Timer::default();
     static FADE: slint::Timer = slint::Timer::default();
+    static ON_MONITORS: RefCell<Option<MonitorsListener>> = const { RefCell::new(None) };
 }
 
 pub fn available() -> bool {
     mixcue_platform::overlay_available()
 }
 
-pub fn init(settings: OverlaySettings, scale: f32, source: fn() -> bool) {
+/// Returns the settings with an old absolute position migrated, when there was one to migrate.
+pub fn init(
+    mut settings: OverlaySettings,
+    scale: f32,
+    source: fn() -> bool,
+) -> Option<OverlaySettings> {
+    let migrated = settings.position.is_some().then(|| {
+        let mons = Overlay::new(on_screens)
+            .map(|w| to_monitors(&w, scale))
+            .unwrap_or_default();
+        settings.migrate(&mons);
+        settings.clone()
+    });
     CTL.with(|c| {
         *c.borrow_mut() = Some(Ctl {
             window: None,
             settings,
             scale,
+            active: None,
+            known: Vec::new(),
             state: PlayingState::default(),
             adjusting: false,
             source,
@@ -60,6 +80,18 @@ pub fn init(settings: OverlaySettings, scale: f32, source: fn() -> bool) {
         })
     });
     refresh(false);
+    migrated
+}
+
+/// `f` gets the monitor list now and whenever it changes.
+pub fn on_monitors(f: impl Fn(Vec<Monitor>) + 'static) {
+    let mons = with(|c| {
+        c.known = c.monitors();
+        c.known.clone()
+    })
+    .unwrap_or_default();
+    f(mons);
+    ON_MONITORS.with(|m| *m.borrow_mut() = Some(Box::new(f)));
 }
 
 pub fn set_settings(settings: OverlaySettings) {
@@ -67,41 +99,86 @@ pub fn set_settings(settings: OverlaySettings) {
     refresh(false);
 }
 
-pub fn set_adjusting(on: bool) -> Option<(i32, i32)> {
-    let pos = with(|c| {
+pub struct Placement {
+    pub anchor: Anchor,
+    pub screen: OverlayScreen,
+}
+
+/// Leaving adjust mode returns where the icon was dragged to, relative to its monitor.
+pub fn set_adjusting(on: bool) -> Option<Placement> {
+    let placement = with(|c| {
         let pos = c.window.as_ref().and_then(Overlay::position);
         if let Some(w) = c.window.as_mut() {
             w.set_interactive(on);
         }
-        let saved = pos.filter(|_| !on && c.adjusting && c.shown.is_some());
-        if saved.is_some() {
-            c.settings.position = saved;
-        }
+        let saving = !on && c.adjusting && c.shown.is_some();
         c.adjusting = on;
-        saved
+        let pos = pos.filter(|_| saving)?;
+        let mons = c.monitors();
+        let size = c
+            .shown
+            .map_or(c.settings.side(c.scale), |(l, _, _)| l.size as i32);
+        let m = &mons[monitor_at(pos, size, &mons)?];
+        let anchor = Anchor::from_position(pos, c.settings.side(m.scale), m);
+        let screen = match c.settings.screen {
+            OverlayScreen::Follow => OverlayScreen::Follow,
+            OverlayScreen::Fixed(_) => OverlayScreen::Fixed(m.id.clone()),
+        };
+        c.active = Some(m.id.clone());
+        c.settings.anchor = anchor;
+        c.settings.screen = screen.clone();
+        Some(Placement { anchor, screen })
     })
     .flatten();
     refresh(false);
-    pos
+    placement
 }
 
-pub fn corner_position(corner: i32) -> Option<(i32, i32)> {
-    let corner = *Corner::ALL.get(usize::try_from(corner).ok()?)?;
-    with(|c| {
-        let size = c.side() as i32;
-        let areas = c.areas();
-        let current = c.position(&areas);
-        let center = (current.0 + size / 2, current.1 + size / 2);
-        let area = areas
-            .iter()
-            .find(|a| {
-                center.0 >= a.x && center.0 < a.x + a.w && center.1 >= a.y && center.1 < a.y + a.h
-            })
-            .or(areas.first())
-            .copied()?;
-        Some(corner.position(size, area))
+pub fn corner_anchor(corner: i32) -> Option<Anchor> {
+    Some(Corner::ALL.get(usize::try_from(corner).ok()?)?.anchor())
+}
+
+fn on_screens() {
+    slint::Timer::single_shot(Duration::ZERO, screens_changed);
+}
+
+fn screens_changed() {
+    let changed = with(|c| {
+        if c.settings.screen == OverlayScreen::Follow && !c.adjusting {
+            c.active = c.window.as_ref().and_then(Overlay::active_monitor);
+        }
+        let mons = c.monitors();
+        (mons != c.known).then(|| {
+            c.known = mons.clone();
+            mons
+        })
     })
-    .flatten()
+    .flatten();
+    refresh(false);
+    if let Some(mons) = changed {
+        ON_MONITORS.with(|m| {
+            if let Some(f) = m.borrow().as_ref() {
+                f(mons)
+            }
+        });
+    }
+}
+
+fn to_monitors(w: &Overlay, scale: f32) -> Vec<Monitor> {
+    w.monitors()
+        .into_iter()
+        .map(|m| Monitor {
+            id: m.id,
+            area: Rect {
+                x: m.area.0,
+                y: m.area.1,
+                w: m.area.2,
+                h: m.area.3,
+            },
+            scale: m.scale.unwrap_or(scale),
+            primary: m.primary,
+        })
+        .collect()
 }
 
 /// Re-reads whether anything plays; `force_playing` covers a sound the engine has not reported yet.
@@ -129,30 +206,22 @@ fn with<R>(f: impl FnOnce(&mut Ctl) -> R) -> Option<R> {
 }
 
 impl Ctl {
-    fn side(&self) -> u32 {
-        (self.settings.size() as f32 * self.scale).round().max(1.0) as u32
-    }
-
-    fn areas(&self) -> Vec<Rect> {
+    fn monitors(&self) -> Vec<Monitor> {
         self.window
             .as_ref()
-            .map(|w| {
-                w.work_areas()
-                    .into_iter()
-                    .map(|(x, y, w, h)| Rect { x, y, w, h })
-                    .collect()
-            })
+            .map(|w| to_monitors(w, self.scale))
             .unwrap_or_default()
     }
 
-    fn position(&self, areas: &[Rect]) -> (i32, i32) {
-        let size = self.side() as i32;
-        let pos = self.settings.position.unwrap_or_else(|| {
-            areas
-                .first()
-                .map_or((0, 0), |a| Corner::BottomRight.position(size, *a))
-        });
-        clamp_position(pos, size, areas)
+    fn placement(&self) -> (i32, (i32, i32)) {
+        let mons = self.monitors();
+        match self.settings.pick_monitor(&mons, self.active.as_deref()) {
+            Some(i) => {
+                let side = self.settings.side(mons[i].scale);
+                (side, self.settings.anchor.position(side, &mons[i]))
+            }
+            None => (self.settings.side(self.scale), (0, 0)),
+        }
     }
 
     fn wanted(&self) -> (u8, bool) {
@@ -184,17 +253,17 @@ impl Ctl {
             }
             return;
         }
-        let areas = self.areas();
-        let mut pos = self.position(&areas);
+        let (mut side, mut pos) = self.placement();
         if self.adjusting {
-            if let Some(p) = self.window.as_ref().and_then(Overlay::position) {
-                if self.shown.is_some() {
+            if let Some((l, _, _)) = self.shown {
+                if let Some(p) = self.window.as_ref().and_then(Overlay::position) {
                     pos = p;
+                    side = l.size as i32;
                 }
             }
         }
         let look = Look {
-            size: self.side(),
+            size: side as u32,
             lit,
             border: self.adjusting,
         };
@@ -224,11 +293,19 @@ fn refresh(animate: bool) {
             return false;
         }
         if c.window.is_none() {
-            c.window = Overlay::new();
+            c.window = Overlay::new(on_screens);
             c.shown = None;
             c.alpha = 0;
+            on_screens();
+        }
+        let follow = c.settings.screen == OverlayScreen::Follow;
+        if let Some(w) = c.window.as_mut() {
+            w.watch_foreground(follow);
         }
         let (target, lit) = c.wanted();
+        if follow && c.alpha == 0 && target > 0 && !c.adjusting {
+            c.active = c.window.as_ref().and_then(Overlay::active_monitor);
+        }
         let fade = animate
             && !c.adjusting
             && c.settings.mode == OverlayMode::WhilePlaying

@@ -1,11 +1,13 @@
+use crate::MonitorInfo;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use x11rb::connection::{Connection, RequestConnection};
+use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::shape::{self, ConnectionExt as _, SK, SO};
 use x11rb::protocol::xproto::{
-    ClientMessageEvent, ClipOrdering, ColormapAlloc, ConfigureWindowAux, ConnectionExt as _,
-    CreateGCAux, CreateWindowAux, EventMask, ImageFormat, StackMode, VisualClass, Window,
-    WindowClass,
+    AtomEnum, ClientMessageEvent, ClipOrdering, ColormapAlloc, ConfigureWindowAux,
+    ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask, ImageFormat, StackMode,
+    VisualClass, Window, WindowClass,
 };
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
@@ -30,13 +32,14 @@ pub struct Overlay {
     conn: Arc<RustConnection>,
     win: Window,
     gc: u32,
+    root: Window,
     screen: (i32, i32),
     shared: Arc<Shared>,
     events: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Overlay {
-    pub fn new() -> Option<Overlay> {
+    pub fn new(_on_screens: fn()) -> Option<Overlay> {
         if !available() {
             return None;
         }
@@ -95,6 +98,7 @@ impl Overlay {
             conn,
             win,
             gc,
+            root: screen.root,
             screen: (
                 screen.width_in_pixels as i32,
                 screen.height_in_pixels as i32,
@@ -187,9 +191,73 @@ impl Overlay {
         self.shared.pos.lock().ok().map(|p| *p)
     }
 
-    pub fn work_areas(&self) -> Vec<(i32, i32, i32, i32)> {
-        vec![(0, 0, self.screen.0, self.screen.1)]
+    pub fn monitors(&self) -> Vec<MonitorInfo> {
+        let c = &self.conn;
+        let listed = c
+            .randr_get_monitors(self.root, true)
+            .ok()
+            .and_then(|r| r.reply().ok())
+            .map(|r| r.monitors)
+            .unwrap_or_default();
+        let out: Vec<MonitorInfo> = listed
+            .iter()
+            .map(|m| MonitorInfo {
+                id: c
+                    .get_atom_name(m.name)
+                    .ok()
+                    .and_then(|r| r.reply().ok())
+                    .map(|r| String::from_utf8_lossy(&r.name).into_owned())
+                    .unwrap_or_else(|| m.name.to_string()),
+                area: (m.x as i32, m.y as i32, m.width as i32, m.height as i32),
+                scale: None,
+                primary: m.primary,
+            })
+            .collect();
+        if out.is_empty() {
+            return vec![MonitorInfo {
+                id: "screen".into(),
+                area: (0, 0, self.screen.0, self.screen.1),
+                scale: None,
+                primary: true,
+            }];
+        }
+        out
     }
+
+    pub fn active_monitor(&self) -> Option<String> {
+        let c = &self.conn;
+        let atom = c
+            .intern_atom(true, b"_NET_ACTIVE_WINDOW")
+            .ok()?
+            .reply()
+            .ok()?
+            .atom;
+        let active = c
+            .get_property(false, self.root, atom, AtomEnum::WINDOW, 0, 1)
+            .ok()?
+            .reply()
+            .ok()?
+            .value32()?
+            .next()
+            .filter(|&w| w != NONE)?;
+        let g = c.get_geometry(active).ok()?.reply().ok()?;
+        let t = c
+            .translate_coordinates(active, self.root, 0, 0)
+            .ok()?
+            .reply()
+            .ok()?;
+        let cx = t.dst_x as i32 + g.width as i32 / 2;
+        let cy = t.dst_y as i32 + g.height as i32 / 2;
+        self.monitors()
+            .into_iter()
+            .find(|m| {
+                let (x, y, w, h) = m.area;
+                cx >= x && cx < x + w && cy >= y && cy < y + h
+            })
+            .map(|m| m.id)
+    }
+
+    pub fn watch_foreground(&mut self, _on: bool) {}
 }
 
 fn drag_loop(conn: &RustConnection, win: Window, shared: &Shared) {
@@ -217,12 +285,7 @@ fn drag_loop(conn: &RustConnection, win: Window, shared: &Shared) {
 
 impl Drop for Overlay {
     fn drop(&mut self) {
-        let wake = ClientMessageEvent::new(
-            32,
-            self.win,
-            x11rb::protocol::xproto::AtomEnum::NONE,
-            [0u32; 5],
-        );
+        let wake = ClientMessageEvent::new(32, self.win, AtomEnum::NONE, [0u32; 5]);
         let _ = self
             .conn
             .send_event(false, self.win, EventMask::NO_EVENT, wake);

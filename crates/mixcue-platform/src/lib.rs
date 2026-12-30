@@ -135,12 +135,24 @@ pub fn overlay_available() -> bool {
     imp::overlay::available()
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct MonitorInfo {
+    pub id: String,
+    /// Work area as `(x, y, width, height)` in physical pixels.
+    pub area: (i32, i32, i32, i32),
+    /// None where the platform has no per-monitor scale.
+    pub scale: Option<f32>,
+    pub primary: bool,
+}
+
 /// Always-on-top, click-through, non-activating window showing a premultiplied BGRA square.
 pub struct Overlay(imp::overlay::Overlay);
 
 impl Overlay {
-    pub fn new() -> Option<Overlay> {
-        imp::overlay::Overlay::new().map(Overlay)
+    /// `on_screens` runs on the UI thread when monitors, DPI or (while watching) the foreground
+    /// window change. It must not call back into this overlay synchronously.
+    pub fn new(on_screens: fn()) -> Option<Overlay> {
+        imp::overlay::Overlay::new(on_screens).map(Overlay)
     }
 
     /// Shows `bgra` (`size` x `size`, premultiplied) with its top-left corner at `pos`.
@@ -162,8 +174,17 @@ impl Overlay {
         self.0.position()
     }
 
-    /// Usable area of each monitor as `(x, y, width, height)`.
-    pub fn work_areas(&self) -> Vec<(i32, i32, i32, i32)> {
-        self.0.work_areas()
+    pub fn monitors(&self) -> Vec<MonitorInfo> {
+        self.0.monitors()
+    }
+
+    /// Id of the monitor showing the foreground window.
+    pub fn active_monitor(&self) -> Option<String> {
+        self.0.active_monitor()
+    }
+
+    /// Also calls `on_screens` when the foreground window changes.
+    pub fn watch_foreground(&mut self, on: bool) {
+        self.0.watch_foreground(on)
     }
 }

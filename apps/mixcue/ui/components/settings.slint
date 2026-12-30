@@ -39,6 +39,8 @@ export component SettingsView inherits Rectangle {
     in property <float> overlay-opacity;
     in property <string> overlay-opacity-text;
     in property <bool> overlay-adjusting;
+    in property <[string]> overlay-screens;
+    in property <int> overlay-screen;
     callback close();
     callback overlay-enabled-toggled(bool);
     callback overlay-mode-selected(int);
@@ -46,6 +48,7 @@ export component SettingsView inherits Rectangle {
     callback overlay-opacity-changed(float);
     callback overlay-adjust(bool);
     callback overlay-corner(int);
+    callback overlay-screen-selected(int);
     callback auto-gain-toggled(bool);
     callback hear-myself-toggled(bool);
     callback output-selected(int);
@@ -190,6 +193,26 @@ export component SettingsView inherits Rectangle {
                                 model: [@tr("Always"), @tr("Only while playing")];
                                 current-index: root.overlay-mode;
                                 selected(i) => { root.overlay-mode-selected(i); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.s3;
+                            Text {
+                                text: @tr("Screen");
+                                color: Theme.ink;
+                                font-size: Theme.type-body;
+                                vertical-alignment: center;
+                                min-width: 72px;
+                            }
+                            Picker {
+                                on-dark: false;
+                                min-width: 160px;
+                                max-width: 260px;
+                                horizontal-stretch: 1;
+                                model: root.overlay-screens;
+                                current-index: root.overlay-screen;
+                                selected(i) => { root.overlay-screen-selected(i); }
                             }
                             Rectangle { horizontal-stretch: 1; }
                         }

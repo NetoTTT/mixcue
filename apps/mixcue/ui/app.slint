@@ -40,6 +40,8 @@ export component AppWindow inherits Window {
     in-out property <float> overlay-opacity;
     in property <string> overlay-opacity-text;
     in-out property <bool> overlay-adjusting;
+    in property <[string]> overlay-screens;
+    in-out property <int> overlay-screen;
     in-out property <bool> settings-open;
     in-out property <bool> default-mic;
 
@@ -114,6 +116,7 @@ export component AppWindow inherits Window {
     callback overlay-opacity-changed(float);
     callback overlay-adjust(bool);
     callback overlay-corner(int);
+    callback overlay-screen-selected(int);
 
     forward-focus: keys;
     keys := FocusScope {
@@ -210,6 +213,8 @@ export component AppWindow inherits Window {
                         overlay-opacity: root.overlay-opacity;
                         overlay-opacity-text: root.overlay-opacity-text;
                         overlay-adjusting: root.overlay-adjusting;
+                        overlay-screens: root.overlay-screens;
+                        overlay-screen: root.overlay-screen;
                         close => { root.settings-open = false; }
                         overlay-enabled-toggled(on) => { root.overlay-enabled = on; root.overlay-enabled-toggled(on); }
                         overlay-mode-selected(i) => { root.overlay-mode = i; root.overlay-mode-selected(i); }
@@ -217,6 +222,7 @@ export component AppWindow inherits Window {
                         overlay-opacity-changed(v) => { root.overlay-opacity = v; root.overlay-opacity-changed(v); }
                         overlay-adjust(on) => { root.overlay-adjusting = on; root.overlay-adjust(on); }
                         overlay-corner(i) => { root.overlay-corner(i); }
+                        overlay-screen-selected(i) => { root.overlay-screen = i; root.overlay-screen-selected(i); }
                         install-mic => { root.install-mic(); }
                         rename-mic => { root.rename-mic(); }
                         auto-gain-toggled(on) => { root.auto-gain = on; root.auto-gain-toggled(on); }
