@@ -15,6 +15,14 @@ pub struct Settings {
     pub monitor_output: Option<String>,
     pub rename_mic_dismissed: bool,
     pub language: String,
+    pub hotkeys: GlobalHotkeys,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GlobalHotkeys {
+    pub stop_all: Option<String>,
+    pub toggle_monitor: Option<String>,
 }
 
 impl Default for Settings {
@@ -30,6 +38,7 @@ impl Default for Settings {
             monitor_output: None,
             rename_mic_dismissed: false,
             language: "auto".into(),
+            hotkeys: GlobalHotkeys::default(),
         }
     }
 }
@@ -98,6 +107,10 @@ mod tests {
             monitor_output: Some("Headphones".into()),
             rename_mic_dismissed: true,
             language: "pt".into(),
+            hotkeys: GlobalHotkeys {
+                stop_all: Some("Ctrl+Shift+Backspace".into()),
+                toggle_monitor: None,
+            },
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
     }
