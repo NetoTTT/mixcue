@@ -260,3 +260,48 @@ msgstr "Excluir a lista {}? Os sons continuam no MixCue."
 
 msgid "Playback mode. Click to change."
 msgstr "Modo de reprodução. Clique para trocar."
+
+msgid "Trim {}"
+msgstr "Cortar {}"
+
+msgid "Loading waveform…"
+msgstr "Carregando a forma de onda…"
+
+msgid "Start {}"
+msgstr "Início {}"
+
+msgid "Length {}"
+msgstr "Duração {}"
+
+msgid "End {}"
+msgstr "Fim {}"
+
+msgid "Fade in"
+msgstr "Entrada suave"
+
+msgid "Fade out"
+msgstr "Saída suave"
+
+msgid "{} ms"
+msgstr "{} ms"
+
+msgid "New clip name"
+msgstr "Nome do novo trecho"
+
+msgid "Clip name"
+msgstr "Nome do trecho"
+
+msgid "Restore original"
+msgstr "Restaurar original"
+
+msgid "Preview"
+msgstr "Ouvir"
+
+msgid "Save as new clip"
+msgstr "Salvar como novo trecho"
+
+msgid "{} (clip {})"
+msgstr "{} (trecho {})"
+
+msgid "Could not preview the sound: {}"
+msgstr "Não foi possível ouvir o som: {}"

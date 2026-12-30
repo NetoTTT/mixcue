@@ -1,0 +1,260 @@
+import { Theme } from "../theme.slint";
+import { Button, TextField, Slider } from "controls.slint";
+
+global Clock {
+    pure function pad(n: int, width: int) -> string {
+        return (width >= 3 && n < 100 ? "0" : "") + (n < 10 ? "0" : "") + n;
+    }
+    public pure function format(ms: int) -> string {
+        return self.pad(Math.floor(ms / 60000), 2) + ":" + self.pad(Math.mod(Math.floor(ms / 1000), 60), 2) + "." + self.pad(Math.mod(ms, 1000), 3);
+    }
+}
+
+export component TrimEditor inherits Rectangle {
+    in property <string> name;
+    in-out property <string> clip-name;
+    in property <int> duration;
+    in property <string> wave;
+    in property <string> error;
+    in-out property <int> start;
+    in-out property <int> end;
+    in-out property <int> fade-in;
+    in-out property <int> fade-out;
+    property <int> active: 1;
+    property <length> wave-w: box.width;
+    property <length> sx: root.duration > 0 ? box.width * root.start / root.duration : 0;
+    property <length> ex: root.duration > 0 ? box.width * root.end / root.duration : box.width;
+    callback preview(int, int, int, int);
+    callback save(int, int, int, int);
+    callback save-clip(string, int, int, int, int);
+    callback cancel();
+
+    function set-handle(which: int, ms: int) {
+        if which == 1 {
+            root.start = Math.clamp(ms, 0, root.end);
+        } else {
+            root.end = Math.clamp(ms, root.start, root.duration);
+        }
+    }
+
+    background: #20231f59;
+    TouchArea {}
+    Rectangle {
+        width: min(600px, root.width - 40px);
+        height: body.preferred-height;
+        background: Theme.panel;
+        border-radius: Theme.r-lg;
+        border-width: 1px;
+        border-color: Theme.line-strong;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000033;
+        body := VerticalLayout {
+            padding: Theme.s4;
+            spacing: Theme.s3;
+            Text {
+                text: @tr("Trim {}", root.name);
+                color: Theme.ink;
+                font-size: Theme.type-title;
+                font-weight: 700;
+                overflow: elide;
+            }
+            keys := FocusScope {
+                height: 120px;
+                key-pressed(event) => {
+                    if root.duration <= 0 { return reject; }
+                    let step = event.modifiers.control ? 1 : 10;
+                    if event.text == Key.LeftArrow {
+                        root.set-handle(root.active, (root.active == 1 ? root.start : root.end) - step);
+                        return accept;
+                    }
+                    if event.text == Key.RightArrow {
+                        root.set-handle(root.active, (root.active == 1 ? root.start : root.end) + step);
+                        return accept;
+                    }
+                    if event.text == Key.Tab {
+                        root.active = root.active == 1 ? 2 : 1;
+                        return accept;
+                    }
+                    return reject;
+                }
+                box := Rectangle {
+                    border-radius: Theme.r-md;
+                    border-width: 1px;
+                    border-color: keys.has-focus ? Theme.signal-dark : Theme.line;
+                    background: Theme.key;
+                    clip: true;
+                    if root.duration <= 0: Text {
+                        text: root.error != "" ? root.error : @tr("Loading waveform…");
+                        color: root.error != "" ? Theme.coral : Theme.faint;
+                        font-size: Theme.type-body;
+                    }
+                    if root.duration > 0: Path {
+                        x: 0;
+                        y: 8px;
+                        width: parent.width;
+                        height: parent.height - 16px;
+                        viewbox-x: 0;
+                        viewbox-y: 0;
+                        viewbox-width: 1000;
+                        viewbox-height: 2;
+                        commands: root.wave;
+                        fill: Theme.ink;
+                        stroke-width: 0px;
+                    }
+                    if root.duration > 0: Rectangle {
+                        x: 0;
+                        width: root.sx;
+                        background: #e9e6dccc;
+                    }
+                    if root.duration > 0: Rectangle {
+                        x: root.ex;
+                        width: parent.width - root.ex;
+                        background: #e9e6dccc;
+                    }
+                    for h in [1, 2]: Rectangle {
+                        visible: root.duration > 0;
+                        x: (h == 1 ? root.sx : root.ex) - 6px;
+                        width: 12px;
+                        Rectangle {
+                            width: 2px;
+                            background: root.active == h && keys.has-focus ? Theme.signal-dark : Theme.ink;
+                        }
+                        Rectangle {
+                            y: h == 1 ? 0 : parent.height - 16px;
+                            width: 12px;
+                            height: 16px;
+                            border-radius: Theme.r-sm;
+                            background: root.active == h ? Theme.signal : Theme.ink;
+                        }
+                    }
+                    TouchArea {
+                        enabled: root.duration > 0;
+                        mouse-cursor: MouseCursor.ew-resize;
+                        pointer-event(event) => {
+                            if event.kind == PointerEventKind.down {
+                                root.active = Math.abs(self.mouse-x - root.sx) <= Math.abs(self.mouse-x - root.ex) ? 1 : 2;
+                                keys.focus();
+                            }
+                            if event.kind == PointerEventKind.down || (event.kind == PointerEventKind.move && self.pressed) {
+                                root.set-handle(root.active, Math.round(Math.clamp(self.mouse-x / self.width, 0, 1) * root.duration));
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.s3;
+                Text {
+                    text: @tr("Start {}", Clock.format(root.start));
+                    color: Theme.muted;
+                    font-family: Theme.mono;
+                    font-size: Theme.type-caption;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    horizontal-alignment: center;
+                    text: @tr("Length {}", Clock.format(root.end - root.start));
+                    color: Theme.ink;
+                    font-family: Theme.mono;
+                    font-size: Theme.type-caption;
+                }
+                Text {
+                    text: @tr("End {}", Clock.format(root.end));
+                    color: Theme.muted;
+                    font-family: Theme.mono;
+                    font-size: Theme.type-caption;
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.s3;
+                Text {
+                    text: @tr("Fade in");
+                    color: Theme.ink;
+                    font-size: Theme.type-body;
+                    vertical-alignment: center;
+                }
+                Slider {
+                    horizontal-stretch: 1;
+                    value: root.fade-in / 50;
+                    changed(v) => { root.fade-in = Math.round(v * 50); }
+                }
+                Text {
+                    width: 44px;
+                    text: @tr("{} ms", root.fade-in);
+                    color: Theme.muted;
+                    font-family: Theme.mono;
+                    font-size: Theme.type-caption;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: @tr("Fade out");
+                    color: Theme.ink;
+                    font-size: Theme.type-body;
+                    vertical-alignment: center;
+                }
+                Slider {
+                    horizontal-stretch: 1;
+                    value: root.fade-out / 50;
+                    changed(v) => { root.fade-out = Math.round(v * 50); }
+                }
+                Text {
+                    width: 44px;
+                    text: @tr("{} ms", root.fade-out);
+                    color: Theme.muted;
+                    font-family: Theme.mono;
+                    font-size: Theme.type-caption;
+                    vertical-alignment: center;
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.s3;
+                Text {
+                    text: @tr("New clip name");
+                    color: Theme.ink;
+                    font-size: Theme.type-body;
+                    vertical-alignment: center;
+                }
+                TextField {
+                    horizontal-stretch: 1;
+                    text <=> root.clip-name;
+                    placeholder: @tr("Clip name");
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.s2;
+                Button {
+                    text: @tr("Restore original");
+                    enabled: root.duration > 0;
+                    clicked => {
+                        root.start = 0;
+                        root.end = root.duration;
+                        root.fade-in = 0;
+                        root.fade-out = 0;
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Button {
+                    text: @tr("Preview");
+                    icon: @image-url("../assets/icons/play.svg");
+                    enabled: root.duration > 0 && root.end > root.start;
+                    clicked => { root.preview(root.start, root.end, root.fade-in, root.fade-out); }
+                }
+                Button {
+                    text: @tr("Cancel");
+                    clicked => { root.cancel(); }
+                }
+                Button {
+                    text: @tr("Save as new clip");
+                    enabled: root.duration > 0 && root.end > root.start && root.clip-name != "";
+                    clicked => { root.save-clip(root.clip-name, root.start, root.end, root.fade-in, root.fade-out); }
+                }
+                Button {
+                    text: @tr("Save");
+                    primary: true;
+                    enabled: root.duration > 0 && root.end > root.start;
+                    clicked => { root.save(root.start, root.end, root.fade-in, root.fade-out); }
+                }
+            }
+        }
+    }
+}

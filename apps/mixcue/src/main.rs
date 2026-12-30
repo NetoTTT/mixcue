@@ -9,6 +9,7 @@ use i18n::tr;
 use mixcue_core::decode::{self, DecodeError};
 use mixcue_core::engine::{self, Command, Engine};
 use mixcue_core::gain::{self, QuietWatch};
+use mixcue_core::mixer::Span;
 use mixcue_core::Settings;
 use mixcue_platform::{InstallError, InstallStep, VirtualMic};
 use slint::{Model, ModelRc, SharedString, VecModel};
@@ -30,6 +31,8 @@ thread_local! {
     static RETIRED: RefCell<Vec<Arc<[f32]>>> = const { RefCell::new(Vec::new()) };
     static STARTED: RefCell<HashMap<i32, u64>> = RefCell::new(HashMap::new());
     static POLL: slint::Timer = slint::Timer::default();
+    static PREVIEW: RefCell<Option<engine::Preview>> = const { RefCell::new(None) };
+    static PREVIEW_TICK: RefCell<u64> = const { RefCell::new(0) };
 }
 
 fn save_settings(f: impl FnOnce(&mut Settings)) {
@@ -307,15 +310,65 @@ fn with_sounds(ui: &AppWindow, f: impl FnOnce(&VecModel<SoundItem>)) {
     }
 }
 
-fn start_clip(ui: &AppWindow, id: i32, clip: Arc<[f32]>) {
+fn span_for(len: usize, rate: u32, t: mixcue_core::library::Trim) -> Span {
+    Span::from_ms(len, rate, t.start_ms, t.end_ms, t.fade_in_ms, t.fade_out_ms)
+}
+
+fn stop_preview() {
+    PREVIEW_TICK.with(|t| *t.borrow_mut() += 1);
+    PREVIEW.with(|p| p.borrow_mut().take());
+}
+
+const PREVIEW_RATE: u32 = 48000;
+
+fn preview(ui: &AppWindow, trim: mixcue_core::library::Trim) {
+    stop_preview();
+    let Some(file) = library::trim_source() else {
+        return;
+    };
+    let tick = PREVIEW_TICK.with(|t| *t.borrow());
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let result = decode::load(std::path::Path::new(&file), PREVIEW_RATE);
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if PREVIEW_TICK.with(|t| *t.borrow()) != tick || !ui.get_trim_open() {
+                return;
+            }
+            let samples = match result {
+                Ok(s) => s,
+                Err(e) => {
+                    ui.set_trim_error(decode_error_text(&e).into());
+                    return;
+                }
+            };
+            let span = span_for(samples.len(), PREVIEW_RATE, trim);
+            let device = SETTINGS.with(|s| s.borrow().monitor_output.clone());
+            let open = |dev: Option<&str>| engine::preview(dev, &samples, PREVIEW_RATE, span);
+            let result = match device {
+                Some(id) => mixcue_platform::with_monitor_output(&id, open),
+                None => open(None),
+            };
+            match result {
+                Ok(p) => PREVIEW.with(|s| *s.borrow_mut() = Some(p)),
+                Err(e) => ui.set_notice(
+                    i18n::trf("Could not preview the sound: {}", &[&e.to_string()]).into(),
+                ),
+            }
+        });
+    });
+}
+
+fn start_clip(ui: &AppWindow, id: i32, clip: Arc<[f32]>, rate: u32) {
     with_sounds(ui, |model| {
         let Some(volume) = model.iter().find(|s| s.id == id).map(|s| s.volume) else {
             return;
         };
         let blocks = playback_blocks();
+        let span = span_for(clip.len(), rate, library::trim_of(id));
         if !send(Command::Play {
             id: id as usize,
             samples: clip,
+            span,
             volume,
         }) {
             return;
@@ -533,7 +586,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 .map(|(_, clip)| clip.clone())
         });
         if let Some(clip) = cached {
-            start_clip(&ui, id, clip);
+            start_clip(&ui, id, clip, rate);
             return;
         }
         let Some(path) = PATHS.with(|p| p.borrow().get(&id).cloned()) else {
@@ -555,7 +608,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     {
                         RETIRED.with(|r| r.borrow_mut().push(old));
                     }
-                    start_clip(&ui, id, clip);
+                    start_clip(&ui, id, clip, rate);
                 }
                 Err(e) => ui.set_notice(
                     i18n::trf("Could not play {}: {}", &[&name, &decode_error_text(&e)]).into(),

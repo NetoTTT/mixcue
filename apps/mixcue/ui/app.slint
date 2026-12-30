@@ -7,6 +7,7 @@ import { Banner } from "components/banner.slint";
 import { Sidebar } from "components/sidebar.slint";
 import { SoundRow, SoundTile, EmptyState } from "components/sounds.slint";
 import { ListEditor, ConfirmDialog } from "components/modal.slint";
+import { TrimEditor } from "components/trim.slint";
 import { Dock } from "components/dock.slint";
 import { SettingsView } from "components/settings.slint";
 
@@ -54,6 +55,17 @@ export component AppWindow inherits Window {
     in property <int> editor-count;
     in property <int> editor-focus;
 
+    in-out property <bool> trim-open;
+    in property <string> trim-name;
+    in-out property <string> trim-clip-name;
+    in property <int> trim-duration;
+    in property <string> trim-wave;
+    in property <string> trim-error;
+    in-out property <int> trim-start;
+    in-out property <int> trim-end;
+    in-out property <int> trim-fade-in;
+    in-out property <int> trim-fade-out;
+
     in-out property <bool> confirm-open;
     in property <string> confirm-text;
     in property <string> confirm-action;
@@ -89,6 +101,11 @@ export component AppWindow inherits Window {
     callback editor-save(string);
     callback editor-delete();
     callback confirm-accepted();
+    callback trim-sound(int);
+    callback trim-preview(int, int, int, int);
+    callback trim-save(int, int, int, int);
+    callback trim-save-clip(string, int, int, int, int);
+    callback trim-closed();
     callback set-hotkey(int);
     callback set-volume(int, float);
     callback set-mode(int, TriggerMode);
@@ -104,7 +121,7 @@ export component AppWindow inherits Window {
     forward-focus: keys;
     keys := FocusScope {
         key-pressed(event) => {
-            if event.modifiers.control && (event.text == "f" || event.text == "F" || event.text == "\u{6}") && !root.editor-open && !root.confirm-open {
+            if event.modifiers.control && (event.text == "f" || event.text == "F" || event.text == "\u{6}") && !root.editor-open && !root.confirm-open && !root.trim-open {
                 root.settings-open = false;
                 root.search-focus += 1;
                 return accept;
@@ -116,6 +133,11 @@ export component AppWindow inherits Window {
                 }
                 if root.editor-open {
                     root.editor-open = false;
+                    return accept;
+                }
+                if root.trim-open {
+                    root.trim-open = false;
+                    root.trim-closed();
                     return accept;
                 }
             }
@@ -297,6 +319,7 @@ export component AppWindow inherits Window {
                                     set-volume(id, v) => { root.set-volume(id, v); }
                                     set-mode(id, m) => { root.set-mode(id, m); }
                                     remove(id) => { root.remove-sound(id); }
+                                    trim(id) => { root.trim-sound(id); }
                                 }
                             }
                         }
@@ -317,6 +340,7 @@ export component AppWindow inherits Window {
                                 set-hotkey(id) => { root.set-hotkey(id); }
                                 set-mode(id, m) => { root.set-mode(id, m); }
                                 remove(id) => { root.remove-sound(id); }
+                                trim(id) => { root.trim-sound(id); }
                             }
                         }
                     }
@@ -349,6 +373,22 @@ export component AppWindow inherits Window {
         save(name) => { root.editor-save(name); }
         cancel => { root.editor-open = false; }
         delete => { root.editor-delete(); }
+    }
+
+    if root.trim-open: TrimEditor {
+        name: root.trim-name;
+        clip-name <=> root.trim-clip-name;
+        duration: root.trim-duration;
+        wave: root.trim-wave;
+        error: root.trim-error;
+        start <=> root.trim-start;
+        end <=> root.trim-end;
+        fade-in <=> root.trim-fade-in;
+        fade-out <=> root.trim-fade-out;
+        preview(a, b, c, d) => { root.trim-preview(a, b, c, d); }
+        save(a, b, c, d) => { root.trim-save(a, b, c, d); }
+        save-clip(n, a, b, c, d) => { root.trim-save-clip(n, a, b, c, d); }
+        cancel => { root.trim-open = false; root.trim-closed(); }
     }
 
     if root.confirm-open: ConfirmDialog {
