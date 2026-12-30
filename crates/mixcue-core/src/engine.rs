@@ -4,7 +4,7 @@
 
 use crate::dsp::{Downmix, MicPath, Stats};
 use crate::gain::{Agc, Limiter};
-use crate::mixer::{Mixer, Playback, MAX_VOICES};
+use crate::mixer::{Mixer, Playback, Span, MAX_VOICES};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample, StreamConfig, SupportedStreamConfig};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -14,6 +14,7 @@ pub enum Command {
     Play {
         id: usize,
         samples: Arc<[f32]>,
+        span: Span,
         volume: f32,
     },
     Stop(usize),
@@ -311,8 +312,9 @@ impl OutputCtx {
                 Command::Play {
                     id,
                     samples,
+                    span,
                     volume,
-                } => self.mixer.play(id, samples, volume),
+                } => self.mixer.play(id, samples, span, volume),
                 Command::Stop(id) => self.mixer.stop(id),
                 Command::StopAll => self.mixer.stop_all(),
                 Command::SoundVolume { id, volume } => self.mixer.set_volume(id, volume),
@@ -415,6 +417,85 @@ where
         None,
     )
     .map_err(stream_err)
+}
+
+struct PreviewCtx {
+    mixer: Mixer,
+    mono: Box<[f32]>,
+    channels: usize,
+}
+
+impl PreviewCtx {
+    fn run<T>(&mut self, data: &mut [T])
+    where
+        T: SizedSample + FromSample<f32>,
+    {
+        let ch = self.channels;
+        for block in data.chunks_mut(self.mono.len() * ch) {
+            let mono = &mut self.mono[..block.len() / ch];
+            mono.fill(0.0);
+            self.mixer.mix_into(mono);
+            for (frame, s) in block.chunks_exact_mut(ch).zip(mono.iter()) {
+                frame.fill((*s).to_sample::<T>());
+            }
+        }
+    }
+}
+
+fn build_preview<T>(
+    dev: &cpal::Device,
+    cfg: StreamConfig,
+    mut ctx: PreviewCtx,
+) -> Result<cpal::Stream, EngineError>
+where
+    T: SizedSample + FromSample<f32>,
+{
+    dev.build_output_stream::<T, _, _>(cfg, move |data, _| ctx.run(data), |_| {}, None)
+        .map_err(stream_err)
+}
+
+/// Plays `span` of `samples` (mono at `rate`) on `device` only, never on the virtual mic.
+/// Playback lasts while the returned value is alive.
+pub fn preview(
+    device: Option<&str>,
+    samples: &[f32],
+    rate: u32,
+    span: Span,
+) -> Result<Preview, EngineError> {
+    let host = cpal::default_host();
+    let dev = match device {
+        Some(p) => find_output(&host, p).ok_or_else(|| EngineError::NoOutput(p.into()))?,
+        None => host
+            .default_output_device()
+            .ok_or_else(|| EngineError::NoOutput("default".into()))?,
+    };
+    let sup = dev.default_output_config().map_err(stream_err)?;
+    let cfg = stream_config(&sup);
+    let span = span.clamp(samples.len());
+    let slice = &samples[span.start..span.end];
+    let out_rate = cfg.sample_rate;
+    let clip: Arc<[f32]> = crate::dsp::Resampler::convert(slice, rate, out_rate).into();
+    let scale = |n: usize| (n as u64 * out_rate as u64 / rate.max(1) as u64) as usize;
+    let span = Span {
+        start: 0,
+        end: clip.len(),
+        fade_in: scale(span.fade_in),
+        fade_out: scale(span.fade_out),
+    };
+    let mut mixer = Mixer::with_capacity(1);
+    mixer.play(0, clip.clone(), span, 1.0);
+    let ctx = PreviewCtx {
+        mixer,
+        mono: vec![0.0; BLOCK].into(),
+        channels: cfg.channels as usize,
+    };
+    let stream = by_format!(sup.sample_format(), build_preview, &dev, cfg, ctx)?;
+    stream.play().map_err(stream_err)?;
+    Ok(Preview { _stream: stream })
+}
+
+pub struct Preview {
+    _stream: cpal::Stream,
 }
 
 fn peak(buf: &[f32]) -> f32 {
