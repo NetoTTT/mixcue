@@ -48,7 +48,7 @@ MixCue does not `RegisterHotKey` its chords. Registering would consume the keyst
 
 - X11: XInput2 raw events (`XI_RawKeyPress`, `XI_RawKeyRelease`, `XI_RawButtonPress/Release`) on the root window, `XIAllMasterDevices`. Passive, no grab, key-up available, blocking on the X connection fd. Conflict probe: `XGrabKey` for representable chords with an error handler catching `BadAccess`, then `XUngrabKey`; same warn table for desktop defaults (Super, Alt+Tab, Ctrl+Alt+T, Print).
 - Wayland: no global raw input by design. Use `org.freedesktop.portal.GlobalShortcuts` via `ashpd` (KDE 5.27+, GNOME 48+, Hyprland). The portal gives `Activated`/`Deactivated` (press/release), so hold works. Chord choice belongs to the compositor: MixCue sends a preferred trigger, the user confirms in the system dialog, and conflicts are handled by the compositor. Shortcuts are bound to action ids (`sound:<id>`, `stop_all`, `toggle_monitor`).
-- Wayland without the portal: hotkeys disabled with a message suggesting to bind `mixcue --action <id>` in the desktop settings (single-instance IPC). Reading `/dev/input` is not used (needs the `input` group).
+- Wayland without the portal: hotkeys disabled; the recorder says global hotkeys are not available. Not implemented yet: the portal backend and a `mixcue --action <id>` command for binding in desktop settings. Reading `/dev/input` is not used (needs the `input` group).
 
 ## Chord semantics
 
@@ -63,9 +63,13 @@ MixCue does not `RegisterHotKey` its chords. Registering would consume the keyst
 
 `hotkey` stays `Option<String>` for backward compatibility. Format: `+`-joined canonical key ids, sorted, e.g. `"LCtrl+LShift+F1"`, `"Num1+Num2"`, `"Mouse4"`. Ids are scan-code based names (US layout names, the canonical form), so files are portable between machines and layouts. Unknown or legacy values (the old `"F1"` used in tests) parse as a one-key chord; unparsable values are kept as-is and ignored. Generic modifiers `Ctrl/Shift/Alt/Win` match either side.
 
-Global actions go to `config.json`: `"hotkeys": { "stop_all": "...", "toggle_monitor": "..." }`.
+Global actions go to `settings.json`: `"hotkeys": { "stop_all": "...", "toggle_monitor": "..." }`.
 
-Display names are localized at render time from the current layout (`GetKeyNameTextW` / `MapVirtualKeyExW` on Windows, `xkb_keysym_get_name` on X11); the stored id never changes.
+The recorder stores modifiers in their generic form (`Ctrl`, not `LCtrl`), so either side triggers the chord. Enter and Esc alone save and cancel the recorder, so they cannot be bound as single keys.
+
+Display names are localized at render time from the current layout (`GetKeyNameTextW` on Windows); X11 shows the canonical id for now. The stored id never changes.
+
+While a MixCue text field has focus and MixCue is the foreground app, presses are ignored (releases still stop holds). The recorder switches the input thread to raw mode, so no binding fires while recording.
 
 ## Crate layout
 
