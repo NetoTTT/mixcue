@@ -7,7 +7,7 @@ use crate::gain::{Agc, Limiter};
 use crate::mixer::{Mixer, Playback, Span, MAX_VOICES};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample, StreamConfig, SupportedStreamConfig};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 pub enum Command {
@@ -421,6 +421,7 @@ where
 
 struct PreviewCtx {
     mixer: Mixer,
+    played: Arc<AtomicUsize>,
     mono: Box<[f32]>,
     channels: usize,
 }
@@ -438,6 +439,7 @@ impl PreviewCtx {
             for (frame, s) in block.chunks_exact_mut(ch).zip(mono.iter()) {
                 frame.fill((*s).to_sample::<T>());
             }
+            self.played.fetch_add(mono.len(), Ordering::Relaxed);
         }
     }
 }
@@ -482,20 +484,43 @@ pub fn preview(
         fade_in: scale(span.fade_in),
         fade_out: scale(span.fade_out),
     };
+    let len = clip.len();
     let mut mixer = Mixer::with_capacity(1);
-    mixer.play(0, clip.clone(), span, 1.0);
+    mixer.play(0, clip, span, 1.0);
+    let played = Arc::new(AtomicUsize::new(0));
     let ctx = PreviewCtx {
         mixer,
+        played: played.clone(),
         mono: vec![0.0; BLOCK].into(),
         channels: cfg.channels as usize,
     };
     let stream = by_format!(sup.sample_format(), build_preview, &dev, cfg, ctx)?;
     stream.play().map_err(stream_err)?;
-    Ok(Preview { _stream: stream })
+    Ok(Preview {
+        _stream: stream,
+        played,
+        len,
+        rate: out_rate,
+    })
 }
 
 pub struct Preview {
     _stream: cpal::Stream,
+    played: Arc<AtomicUsize>,
+    len: usize,
+    rate: u32,
+}
+
+impl Preview {
+    /// Milliseconds of the previewed span already handed to the device.
+    pub fn position_ms(&self) -> u32 {
+        let n = self.played.load(Ordering::Relaxed).min(self.len);
+        (n as u64 * 1000 / self.rate.max(1) as u64) as u32
+    }
+
+    pub fn finished(&self) -> bool {
+        self.played.load(Ordering::Relaxed) >= self.len
+    }
 }
 
 fn peak(buf: &[f32]) -> f32 {

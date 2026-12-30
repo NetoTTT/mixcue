@@ -14,17 +14,66 @@ export component TrimEditor inherits Rectangle {
     in property <string> name;
     in-out property <string> clip-name;
     in property <int> duration;
-    in property <string> wave;
+    in property <image> wave;
+    in property <int> data-rev;
+    in property <int> playhead: -1;
+    in-out property <int> cursor: -1;
+    in property <bool> playing;
     in property <string> error;
     in-out property <int> start;
     in-out property <int> end;
     in-out property <int> fade-in;
     in-out property <int> fade-out;
     property <int> active: 1;
-    property <length> wave-w: box.width;
-    property <length> sx: root.duration > 0 ? box.width * root.start / root.duration : 0;
-    property <length> ex: root.duration > 0 ? box.width * root.end / root.duration : box.width;
-    callback preview(int, int, int, int);
+    property <float> view-start: 0;
+    property <float> view-end: root.duration;
+    property <float> span: Math.max(1, root.view-end - root.view-start);
+    property <length> sx: root.x-of(root.start);
+    property <length> ex: root.x-of(root.end);
+    property <int> grab: 0;
+    callback preview(int, int, int, int, int);
+    callback stop-preview();
+    callback render(float, float, int, int);
+
+    pure function x-of(ms: float) -> length {
+        return box.width * (ms - root.view-start) / root.span;
+    }
+    pure function ms-at(x: length) -> float {
+        return root.view-start + Math.clamp(x / box.width, 0, 1) * root.span;
+    }
+    function request() {
+        if root.duration > 0 && box.width > 0 {
+            root.render(root.view-start, root.view-end, Math.round(box.width / 1phx), Math.round(wave-img.height / 1phx));
+        }
+    }
+    function show(a: float, b: float) {
+        let len = Math.clamp(b - a, Math.min(50, root.duration), root.duration);
+        let s = Math.clamp(a, 0, root.duration - len);
+        root.view-start = s;
+        root.view-end = s + len;
+    }
+    function zoom(factor: float, anchor: float) {
+        let len = root.span * factor;
+        let t = (anchor - root.view-start) / root.span;
+        root.show(anchor - t * len, anchor - t * len + len);
+    }
+    function toggle-preview() {
+        if root.playing {
+            root.stop-preview();
+        } else if root.duration > 0 && root.end > root.start {
+            root.preview(root.start, root.end, root.fade-in, root.fade-out, root.cursor);
+        }
+    }
+
+    changed duration => {
+        root.view-start = 0;
+        root.view-end = root.duration;
+        root.request();
+    }
+    changed view-start => { root.request(); }
+    changed view-end => { root.request(); }
+    changed data-rev => { root.request(); }
+    init => { keys.focus(); }
     callback save(int, int, int, int);
     callback save-clip(string, int, int, int, int);
     callback cancel();
@@ -38,7 +87,9 @@ export component TrimEditor inherits Rectangle {
     }
 
     background: #20231f59;
-    TouchArea {}
+    TouchArea {
+        scroll-event(event) => { return accept; }
+    }
     Rectangle {
         width: min(600px, root.width - 40px);
         height: body.preferred-height;
@@ -59,8 +110,12 @@ export component TrimEditor inherits Rectangle {
                 overflow: elide;
             }
             keys := FocusScope {
-                height: 120px;
+                height: 140px;
                 key-pressed(event) => {
+                    if event.text == " " {
+                        root.toggle-preview();
+                        return accept;
+                    }
                     if root.duration <= 0 { return reject; }
                     let step = event.modifiers.control ? 1 : 10;
                     if event.text == Key.LeftArrow {
@@ -88,28 +143,40 @@ export component TrimEditor inherits Rectangle {
                         color: root.error != "" ? Theme.coral : Theme.faint;
                         font-size: Theme.type-body;
                     }
-                    if root.duration > 0: Path {
+                    changed width => { root.request(); }
+                    if root.duration > 0: Rectangle {
+                        x: Math.max(0, root.sx);
+                        width: Math.max(0, Math.min(parent.width, root.ex) - self.x);
+                        background: #c7f36b59;
+                    }
+                    wave-img := Image {
                         x: 0;
-                        y: 8px;
+                        y: 6px;
                         width: parent.width;
-                        height: parent.height - 16px;
-                        viewbox-x: 0;
-                        viewbox-y: 0;
-                        viewbox-width: 1000;
-                        viewbox-height: 2;
-                        commands: root.wave;
-                        fill: Theme.ink;
-                        stroke-width: 0px;
+                        height: parent.height - 12px;
+                        source: root.wave;
+                        image-fit: fill;
+                        visible: root.duration > 0;
                     }
                     if root.duration > 0: Rectangle {
                         x: 0;
-                        width: root.sx;
-                        background: #e9e6dccc;
+                        width: Math.max(0, Math.min(parent.width, root.sx));
+                        background: #e9e6dcb3;
                     }
                     if root.duration > 0: Rectangle {
-                        x: root.ex;
-                        width: parent.width - root.ex;
-                        background: #e9e6dccc;
+                        x: Math.max(0, root.ex);
+                        width: Math.max(0, parent.width - self.x);
+                        background: #e9e6dcb3;
+                    }
+                    if root.duration > 0 && root.cursor >= 0 && root.playhead < 0: Rectangle {
+                        x: root.x-of(root.cursor);
+                        width: 1px;
+                        background: Theme.signal-dark;
+                    }
+                    if root.duration > 0 && root.playhead >= 0: Rectangle {
+                        x: root.x-of(root.playhead) - 1px;
+                        width: 2px;
+                        background: Theme.coral;
                     }
                     for h in [1, 2]: Rectangle {
                         visible: root.duration > 0;
@@ -127,19 +194,68 @@ export component TrimEditor inherits Rectangle {
                             background: root.active == h ? Theme.signal : Theme.ink;
                         }
                     }
-                    TouchArea {
+                    area := TouchArea {
                         enabled: root.duration > 0;
-                        mouse-cursor: MouseCursor.ew-resize;
+                        property <bool> near: Math.abs(self.mouse-x - root.sx) <= 10px || Math.abs(self.mouse-x - root.ex) <= 10px;
+                        mouse-cursor: root.grab > 0 || (self.has-hover && self.near) ? MouseCursor.ew-resize : MouseCursor.text;
                         pointer-event(event) => {
-                            if event.kind == PointerEventKind.down {
-                                root.active = Math.abs(self.mouse-x - root.sx) <= Math.abs(self.mouse-x - root.ex) ? 1 : 2;
+                            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
                                 keys.focus();
+                                let ds = Math.abs(self.mouse-x - root.sx);
+                                let de = Math.abs(self.mouse-x - root.ex);
+                                if Math.min(ds, de) <= 10px {
+                                    root.grab = ds <= de ? 1 : 2;
+                                    root.active = root.grab;
+                                } else {
+                                    root.grab = 0;
+                                    root.cursor = Math.round(root.ms-at(self.mouse-x));
+                                }
                             }
-                            if event.kind == PointerEventKind.down || (event.kind == PointerEventKind.move && self.pressed) {
-                                root.set-handle(root.active, Math.round(Math.clamp(self.mouse-x / self.width, 0, 1) * root.duration));
+                            if event.kind == PointerEventKind.up {
+                                root.grab = 0;
+                            }
+                            if event.kind == PointerEventKind.move && self.pressed && root.grab > 0 {
+                                root.set-handle(root.grab, Math.round(root.ms-at(self.mouse-x)));
                             }
                         }
+                        scroll-event(event) => {
+                            if root.duration <= 0 { return accept; }
+                            if event.modifiers.shift || event.delta-x != 0 {
+                                let d = event.delta-x != 0 ? event.delta-x : event.delta-y;
+                                let shift = -d / box.width * root.span;
+                                root.show(root.view-start + shift, root.view-end + shift);
+                            } else if event.delta-y != 0 {
+                                root.zoom(event.delta-y > 0 ? 0.8 : 1.25, root.ms-at(self.mouse-x));
+                            }
+                            return accept;
+                        }
                     }
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.s2;
+                Text {
+                    horizontal-stretch: 1;
+                    text: @tr("Wheel: zoom · Shift+wheel: pan · Click: preview from there · Space: play/pause");
+                    color: Theme.faint;
+                    font-size: Theme.type-caption;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Button {
+                    text: "−";
+                    enabled: root.duration > 0 && root.span < root.duration;
+                    clicked => { root.zoom(1.5, (root.view-start + root.view-end) / 2); }
+                }
+                Button {
+                    text: "+";
+                    enabled: root.duration > 0 && root.span > 50;
+                    clicked => { root.zoom(0.66, (root.view-start + root.view-end) / 2); }
+                }
+                Button {
+                    text: @tr("Fit");
+                    enabled: root.duration > 0 && root.span < root.duration;
+                    clicked => { root.show(0, root.duration); }
                 }
             }
             HorizontalLayout {
@@ -234,10 +350,10 @@ export component TrimEditor inherits Rectangle {
                 }
                 Rectangle { horizontal-stretch: 1; }
                 Button {
-                    text: @tr("Preview");
-                    icon: @image-url("../assets/icons/play.svg");
-                    enabled: root.duration > 0 && root.end > root.start;
-                    clicked => { root.preview(root.start, root.end, root.fade-in, root.fade-out); }
+                    text: root.playing ? @tr("Pause") : @tr("Preview");
+                    icon: root.playing ? @image-url("../assets/icons/pause-live.svg") : @image-url("../assets/icons/play.svg");
+                    enabled: root.playing || (root.duration > 0 && root.end > root.start);
+                    clicked => { root.toggle-preview(); }
                 }
                 Button {
                     text: @tr("Cancel");

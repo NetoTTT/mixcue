@@ -59,7 +59,11 @@ export component AppWindow inherits Window {
     in property <string> trim-name;
     in-out property <string> trim-clip-name;
     in property <int> trim-duration;
-    in property <string> trim-wave;
+    in property <image> trim-wave;
+    in property <int> trim-data-rev;
+    in property <int> trim-playhead: -1;
+    in-out property <int> trim-cursor: -1;
+    in property <bool> trim-playing;
     in property <string> trim-error;
     in-out property <int> trim-start;
     in-out property <int> trim-end;
@@ -102,7 +106,9 @@ export component AppWindow inherits Window {
     callback editor-delete();
     callback confirm-accepted();
     callback trim-sound(int);
-    callback trim-preview(int, int, int, int);
+    callback trim-preview(int, int, int, int, int);
+    callback trim-stop-preview();
+    callback trim-render(float, float, int, int);
     callback trim-save(int, int, int, int);
     callback trim-save-clip(string, int, int, int, int);
     callback trim-closed();
@@ -380,12 +386,18 @@ export component AppWindow inherits Window {
         clip-name <=> root.trim-clip-name;
         duration: root.trim-duration;
         wave: root.trim-wave;
+        data-rev: root.trim-data-rev;
+        playhead: root.trim-playhead;
+        cursor <=> root.trim-cursor;
+        playing: root.trim-playing;
         error: root.trim-error;
         start <=> root.trim-start;
         end <=> root.trim-end;
         fade-in <=> root.trim-fade-in;
         fade-out <=> root.trim-fade-out;
-        preview(a, b, c, d) => { root.trim-preview(a, b, c, d); }
+        preview(a, b, c, d, f) => { root.trim-preview(a, b, c, d, f); }
+        stop-preview => { root.trim-stop-preview(); }
+        render(a, b, w, h) => { root.trim-render(a, b, w, h); }
         save(a, b, c, d) => { root.trim-save(a, b, c, d); }
         save-clip(n, a, b, c, d) => { root.trim-save-clip(n, a, b, c, d); }
         cancel => { root.trim-open = false; root.trim-closed(); }

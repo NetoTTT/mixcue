@@ -29,6 +29,44 @@ pub fn compute(samples: &[f32], rate: u32, buckets: usize) -> Wave {
     Wave { duration_ms, peaks }
 }
 
+/// Min/max of each of `n` equal slices of `items[from..to]`.
+fn reduce<T: Copy>(
+    items: &[T],
+    from: f64,
+    to: f64,
+    n: usize,
+    pair: impl Fn(T) -> (f32, f32),
+) -> Vec<(f32, f32)> {
+    let len = items.len();
+    (0..n)
+        .map(|i| {
+            let a = from + (to - from) * i as f64 / n as f64;
+            let b = from + (to - from) * (i + 1) as f64 / n as f64;
+            let a = (a.floor().max(0.0) as usize).min(len);
+            let b = (b.ceil().max(0.0) as usize).clamp(a, len);
+            let b = if b == a { (a + 1).min(len) } else { b };
+            items[a..b].iter().fold((0.0f32, 0.0f32), |(lo, hi), x| {
+                let (l, h) = pair(*x);
+                (lo.min(l), hi.max(h))
+            })
+        })
+        .collect()
+}
+
+/// Min/max per column of `n` columns over `from_ms..to_ms` of `samples` at `rate`.
+pub fn columns(samples: &[f32], rate: u32, from_ms: f64, to_ms: f64, n: usize) -> Vec<(f32, f32)> {
+    let k = rate as f64 / 1000.0;
+    reduce(samples, from_ms * k, to_ms * k, n, |s| (s, s))
+}
+
+/// Gain that brings `peak` near full height without blowing up near-silent files.
+pub fn display_gain(peak: f32) -> f32 {
+    if peak <= 0.0 {
+        return 1.0;
+    }
+    (0.92 / peak).clamp(1.0, 8.0)
+}
+
 fn quantize(v: f32) -> u8 {
     (v.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8
 }
@@ -67,24 +105,16 @@ impl Wave {
         Some(Wave { duration_ms, peaks })
     }
 
-    /// SVG path of the filled envelope in a `width` x 2 box, y = 1 being silence.
-    pub fn path(&self, width: f32) -> String {
-        use std::fmt::Write;
-        let n = self.peaks.len();
-        if n == 0 {
-            return String::new();
-        }
-        let x = |i: usize| i as f32 * width / n as f32;
-        let mut s = String::with_capacity(n * 24);
-        for (i, (_, hi)) in self.peaks.iter().enumerate() {
-            let cmd = if i == 0 { 'M' } else { 'L' };
-            let _ = write!(s, "{cmd}{:.1} {:.3} ", x(i), 1.0 - hi.max(0.004));
-        }
-        for (i, (lo, _)) in self.peaks.iter().enumerate().rev() {
-            let _ = write!(s, "L{:.1} {:.3} ", x(i), 1.0 - lo.min(-0.004));
-        }
-        s.push('Z');
-        s
+    pub fn peak(&self) -> f32 {
+        self.peaks
+            .iter()
+            .fold(0.0f32, |m, (lo, hi)| m.max(-lo).max(*hi))
+    }
+
+    /// Min/max per column of `n` columns over `from_ms..to_ms`, from the overview buckets.
+    pub fn columns(&self, from_ms: f64, to_ms: f64, n: usize) -> Vec<(f32, f32)> {
+        let k = self.peaks.len() as f64 / self.duration_ms.max(1) as f64;
+        reduce(&self.peaks, from_ms * k, to_ms * k, n, |p| p)
     }
 }
 
@@ -186,18 +216,25 @@ mod tests {
     }
 
     #[test]
-    fn path_closes_the_envelope() {
-        let w = compute(&[0.5, -0.5], 1000, 2);
-        let p = w.path(100.0);
-        assert!(p.starts_with("M0.0 0.500"));
-        assert!(p.ends_with('Z'));
+    fn columns_cover_the_window() {
+        let samples: Vec<f32> = (0..1000)
+            .map(|i| if i < 500 { 0.1 } else { -0.8 })
+            .collect();
+        let c = columns(&samples, 1000, 0.0, 1000.0, 2);
+        assert_eq!(c, vec![(0.0, 0.1), (-0.8, 0.0)]);
+        let zoomed = columns(&samples, 1000, 490.0, 510.0, 20);
+        assert_eq!(zoomed.len(), 20);
+        assert_eq!(zoomed[0], (0.0, 0.1));
+        assert_eq!(zoomed[19], (-0.8, 0.0));
+        let w = compute(&samples, 1000, 10);
+        assert_eq!(w.peak(), 0.8);
+        assert_eq!(w.columns(0.0, 1000.0, 2), c);
         assert_eq!(
-            Wave {
-                duration_ms: 0,
-                peaks: vec![]
-            }
-            .path(1.0),
-            ""
+            columns(&samples, 1000, 2000.0, 3000.0, 3),
+            vec![(0.0, 0.0); 3]
         );
+        assert_eq!(display_gain(0.46), 2.0);
+        assert_eq!(display_gain(1.0), 1.0);
+        assert_eq!(display_gain(0.0001), 8.0);
     }
 }

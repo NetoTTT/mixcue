@@ -39,6 +39,9 @@ struct State {
 struct TrimTarget {
     key: String,
     duration: u32,
+    wave: Option<mixcue_core::wave::Wave>,
+    samples: Option<std::sync::Arc<[f32]>>,
+    gain: f32,
 }
 
 thread_local! {
@@ -159,6 +162,9 @@ fn open_trim(ui: &AppWindow, id: i32) {
         s.trim = Some(TrimTarget {
             key: key.clone(),
             duration: 0,
+            wave: None,
+            samples: None,
+            gain: 1.0,
         });
         Some((key, file, entry, n))
     }) else {
@@ -178,7 +184,9 @@ fn open_trim(ui: &AppWindow, id: i32) {
     ui.set_trim_name(name.as_str().into());
     ui.set_trim_clip_name(trf("{} (clip {})", &[&name, &n.to_string()]).into());
     ui.set_trim_duration(0);
-    ui.set_trim_wave(SharedString::new());
+    ui.set_trim_wave(slint::Image::default());
+    ui.set_trim_playhead(-1);
+    ui.set_trim_cursor(-1);
     ui.set_trim_error(SharedString::new());
     ui.set_trim_start(t.start_ms as i32);
     ui.set_trim_end(t.end_ms.map_or(0, |e| e as i32));
@@ -187,11 +195,13 @@ fn open_trim(ui: &AppWindow, id: i32) {
     ui.set_trim_open(true);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        let dir = mixcue_core::wave::cache_dir();
-        let result = mixcue_core::wave::load(Path::new(&file), dir.as_deref());
+        use mixcue_core::wave;
+        let path = Path::new(&file);
+        let result = wave::load(path, wave::cache_dir().as_deref());
+        let ok = result.is_ok();
+        let k = key.clone();
         let _ = weak.upgrade_in_event_loop(move |ui| {
-            let current = with_state(|s| s.trim.as_ref().is_some_and(|t| t.key == key));
-            if !current || !ui.get_trim_open() {
+            if !trim_is(&ui, &k) {
                 return;
             }
             match result {
@@ -200,23 +210,91 @@ fn open_trim(ui: &AppWindow, id: i32) {
                     with_state(|s| {
                         if let Some(tt) = s.trim.as_mut() {
                             tt.duration = w.duration_ms;
+                            tt.gain = wave::display_gain(w.peak());
+                            tt.wave = Some(w.clone());
                         }
                     });
-                    ui.set_trim_wave(w.path(1000.0).into());
                     ui.set_trim_start(t.start_ms as i32);
                     ui.set_trim_end(t.end_ms.unwrap_or(w.duration_ms) as i32);
                     ui.set_trim_duration(w.duration_ms as i32);
+                    ui.set_trim_data_rev(ui.get_trim_data_rev() + 1);
                 }
                 Err(e) => ui.set_trim_error(crate::decode_error_text(&e).into()),
             }
         });
+        if !ok {
+            return;
+        }
+        let Ok(samples) = mixcue_core::decode::load(path, wave::RATE) else {
+            return;
+        };
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if !trim_is(&ui, &key) {
+                return;
+            }
+            let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            with_state(|s| {
+                if let Some(tt) = s.trim.as_mut() {
+                    tt.gain = wave::display_gain(peak);
+                    tt.samples = Some(samples);
+                }
+            });
+            ui.set_trim_data_rev(ui.get_trim_data_rev() + 1);
+        });
     });
+}
+
+fn trim_is(ui: &AppWindow, key: &str) -> bool {
+    ui.get_trim_open() && with_state(|s| s.trim.as_ref().is_some_and(|t| t.key == key))
+}
+
+fn trim_render(ui: &AppWindow, from_ms: f32, to_ms: f32, width: i32, height: i32) {
+    use mixcue_core::wave;
+    let (w, h) = (width.clamp(1, 8192) as u32, height.clamp(1, 2048) as u32);
+    let Some((cols, gain)) = with_state(|s| {
+        let t = s.trim.as_ref()?;
+        let (a, b) = (from_ms as f64, to_ms.max(from_ms + 1.0) as f64);
+        let cols = match (&t.samples, &t.wave) {
+            (Some(x), _) => wave::columns(x, wave::RATE, a, b, w as usize),
+            (None, Some(v)) => v.columns(a, b, w as usize),
+            _ => return None,
+        };
+        Some((cols, t.gain))
+    }) else {
+        return;
+    };
+    ui.set_trim_wave(draw_wave(&cols, gain, w, h));
+}
+
+fn draw_wave(cols: &[(f32, f32)], gain: f32, w: u32, h: u32) -> slint::Image {
+    let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(w, h);
+    let mid = h as f32 / 2.0;
+    let half = mid - 1.0;
+    let pixels = buf.make_mut_slice();
+    for (x, (lo, hi)) in cols.iter().enumerate().take(w as usize) {
+        let top = mid - (hi * gain).clamp(-1.0, 1.0) * half;
+        let bottom = mid - (lo * gain).clamp(-1.0, 1.0) * half;
+        let (top, bottom) = (top.min(mid - 0.5), bottom.max(mid + 0.5));
+        for y in (top.floor() as u32)..(bottom.ceil() as u32).min(h) {
+            let (y0, y1) = (y as f32, y as f32 + 1.0);
+            let cover = (y1.min(bottom) - y0.max(top)).clamp(0.0, 1.0);
+            pixels[(y * w) as usize + x] = slint::Rgba8Pixel {
+                r: 0x20,
+                g: 0x23,
+                b: 0x1f,
+                a: (cover * 255.0).round() as u8,
+            };
+        }
+    }
+    slint::Image::from_rgba8(buf)
 }
 
 fn close_trim(ui: &AppWindow) {
     with_state(|s| s.trim = None);
     ui.set_trim_open(false);
     crate::stop_preview();
+    crate::forget_preview_audio();
+    crate::preview_ended(ui);
 }
 
 fn trim_target() -> Option<(String, u32)> {
@@ -900,9 +978,22 @@ pub fn setup(ui: &AppWindow) {
         }
     });
     let weak = ui.as_weak();
-    ui.on_trim_preview(move |a, b, c, d| {
+    ui.on_trim_preview(move |a, b, c, d, from| {
         if let Some(ui) = weak.upgrade() {
-            crate::preview(&ui, trim_values(a, b, c, d));
+            crate::preview(&ui, trim_values(a, b, c, d), from);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_trim_stop_preview(move || {
+        if let Some(ui) = weak.upgrade() {
+            crate::stop_preview();
+            crate::preview_ended(&ui);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_trim_render(move |a, b, w, h| {
+        if let Some(ui) = weak.upgrade() {
+            trim_render(&ui, a, b, w, h);
         }
     });
 }
