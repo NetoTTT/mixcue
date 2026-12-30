@@ -86,10 +86,11 @@ pub fn load(path: &Path, rate: u32) -> Result<Arc<[f32]>, DecodeError> {
         .make_audio_decoder(params, &AudioDecoderOptions::default())
         .map_err(|_| DecodeError::Unsupported)?;
 
-    let mut mono = Vec::<f32>::new();
-    if let Some(n) = num_frames {
-        mono.reserve_exact(n.min(MAX_SECONDS as u64 * 192_000) as usize);
+    let declared_rate = params.sample_rate;
+    if declared_too_long(num_frames, declared_rate) {
+        return Err(DecodeError::TooLong);
     }
+    let mut mono = Vec::<f32>::with_capacity(reserve_for(num_frames, declared_rate));
     let mut interleaved = Vec::<f32>::new();
     let mut src_rate = None::<u32>;
     let (mut good, mut bad) = (0u32, 0u32);
@@ -155,6 +156,20 @@ pub fn load(path: &Path, rate: u32) -> Result<Arc<[f32]>, DecodeError> {
     Ok(out.into())
 }
 
+fn declared_too_long(frames: Option<u64>, rate: Option<u32>) -> bool {
+    match (frames, rate) {
+        (Some(n), Some(r)) if r > 0 => n > r as u64 * MAX_SECONDS as u64,
+        _ => false,
+    }
+}
+
+fn reserve_for(frames: Option<u64>, rate: Option<u32>) -> usize {
+    match (frames, rate) {
+        (Some(n), Some(r)) if r > 0 => n.min(r as u64 * MAX_SECONDS as u64) as usize,
+        _ => 0,
+    }
+}
+
 const M3: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
 /// Mono weight of channel `i` out of `ch`, assuming the usual WAV/SMPTE order
@@ -166,5 +181,27 @@ fn downmix_weight(ch: usize, i: usize) -> f32 {
         (6 | 8, 3) => 0.0,
         (6 | 8, _) => 0.5 * M3,
         _ => 1.0 / ch as f32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{declared_too_long, reserve_for, MAX_SECONDS};
+
+    #[test]
+    fn rejects_long_files_from_the_declared_length() {
+        let max = 48_000 * MAX_SECONDS as u64;
+        assert!(!declared_too_long(Some(max), Some(48_000)));
+        assert!(declared_too_long(Some(max + 1), Some(48_000)));
+        assert!(!declared_too_long(None, Some(48_000)));
+        assert!(!declared_too_long(Some(u64::MAX), None));
+    }
+
+    #[test]
+    fn reserves_only_the_declared_length() {
+        assert_eq!(reserve_for(Some(44_100), Some(44_100)), 44_100);
+        assert_eq!(reserve_for(Some(u64::MAX), Some(8_000)), 8_000 * MAX_SECONDS as usize);
+        assert_eq!(reserve_for(Some(1_000), None), 0);
+        assert_eq!(reserve_for(None, Some(48_000)), 0);
     }
 }

@@ -48,6 +48,9 @@ msgstr "Falha na instalação: {}"
 msgid "Audio could not start: {}"
 msgstr "Não foi possível iniciar o áudio: {}"
 
+msgid "Audio stopped and could not restart. Trying again..."
+msgstr "O áudio parou e não conseguiu reiniciar. Tentando de novo..."
+
 msgid "Your sound output was set to the virtual cable; it was moved back to {}."
 msgstr "A saída de som estava no cabo virtual; ela voltou para {}."
 

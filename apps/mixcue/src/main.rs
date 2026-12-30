@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type Clip = (u32, Arc<[f32]>);
 
@@ -30,6 +30,15 @@ thread_local! {
     static RETIRED: RefCell<Vec<Arc<[f32]>>> = const { RefCell::new(Vec::new()) };
     static STARTED: RefCell<HashMap<i32, u64>> = RefCell::new(HashMap::new());
     static POLL: slint::Timer = slint::Timer::default();
+    static LEVELS: RefCell<Option<Levels>> = const { RefCell::new(None) };
+    static REBUILDS: RefCell<Rebuilds> = RefCell::new(Rebuilds::default());
+}
+
+#[derive(Default)]
+struct Rebuilds {
+    pending: bool,
+    streak: u32,
+    last: Option<Instant>,
 }
 
 fn save_settings(f: impl FnOnce(&mut Settings)) {
@@ -128,24 +137,68 @@ fn clear_playing(ui: &AppWindow) {
 
 /// Rebuilds the audio engine when its streams died (device lost, audio service restarted,
 /// sleep) or retries a failed start, reopening the same selected microphone.
-fn watchdog(ui: &AppWindow, level: &Levels, ticks: u32) {
+fn watchdog(ui: &AppWindow, ticks: u32) {
+    let stalled = match ENGINE.with(|e| e.borrow_mut().as_mut().map(Engine::stalled)) {
+        Some(s) => s,
+        None => ticks % 8 == 0,
+    };
+    let due = REBUILDS.with(|r| {
+        let mut r = r.borrow_mut();
+        r.pending |= stalled;
+        r.pending
+    });
+    if due {
+        rebuild_engine(ui);
+    }
+}
+
+/// Restarts the engine on the same devices unless the backoff says to wait; true when it
+/// is running again.
+fn rebuild_engine(ui: &AppWindow) -> bool {
     if ui.get_renaming() {
-        return;
+        return false;
     }
     let Some(mic) = MIC.with(|m| m.borrow().clone()) else {
-        return;
+        return false;
     };
     if !matches!(mic, VirtualMic::Ready { .. }) {
-        return;
+        return false;
     }
-    match ENGINE.with(|e| e.borrow_mut().as_mut().map(Engine::stalled)) {
-        Some(false) => return,
-        None if ticks % 8 != 0 => return,
-        _ => {}
+    let Some(level) = LEVELS.with(|l| l.borrow().clone()) else {
+        return false;
+    };
+    let now = Instant::now();
+    let allowed = REBUILDS.with(|r| {
+        let mut r = r.borrow_mut();
+        if let Some(last) = r.last {
+            let since = now.duration_since(last);
+            if since < engine::rebuild_delay(r.streak) {
+                r.pending = true;
+                return false;
+            }
+            r.streak = if since < Duration::from_secs(30) {
+                r.streak + 1
+            } else {
+                0
+            };
+        }
+        r.last = Some(now);
+        r.pending = false;
+        true
+    });
+    if !allowed {
+        return false;
     }
-    ENGINE.with(|e| e.borrow_mut().take());
+    let had_engine = ENGINE.with(|e| e.borrow_mut().take()).is_some();
     clear_playing(ui);
-    start_engine(ui, &mic, level);
+    let ok = start_engine(ui, &mic, &level);
+    if !ok {
+        REBUILDS.with(|r| r.borrow_mut().pending = true);
+        if had_engine {
+            ui.set_notice(tr("Audio stopped and could not restart. Trying again...").into());
+        }
+    }
+    ok
 }
 
 #[derive(Clone, Default)]
@@ -154,14 +207,15 @@ struct Levels {
     mic: engine::Level,
 }
 
-fn start_engine(ui: &AppWindow, mic: &VirtualMic, level: &Levels) {
+fn start_engine(ui: &AppWindow, mic: &VirtualMic, level: &Levels) -> bool {
+    LEVELS.with(|l| *l.borrow_mut() = Some(level.clone()));
     let VirtualMic::Ready {
         output,
         exclude_inputs,
         ..
     } = mic
     else {
-        return;
+        return false;
     };
     let exclude: Vec<&str> = exclude_inputs.iter().map(String::as_str).collect();
     let (input, gain_db, auto_gain) = SETTINGS.with(|s| {
@@ -185,8 +239,12 @@ fn start_engine(ui: &AppWindow, mic: &VirtualMic, level: &Levels) {
                 let device = fill_outputs(ui);
                 set_monitor(ui, device);
             }
+            true
         }
-        Err(e) => ui.set_status(i18n::trf("Audio could not start: {}", &[&e.to_string()]).into()),
+        Err(e) => {
+            ui.set_status(i18n::trf("Audio could not start: {}", &[&e.to_string()]).into());
+            false
+        }
     }
 }
 
@@ -333,7 +391,7 @@ fn decode_error_text(e: &DecodeError) -> String {
 }
 
 fn send(cmd: Command) -> bool {
-    ENGINE.with(|e| e.borrow_mut().as_mut().map(|e| e.send(cmd)).is_some())
+    ENGINE.with(|e| e.borrow_mut().as_mut().is_some_and(|e| e.send(cmd)))
 }
 
 fn engine_rate() -> Option<u32> {
@@ -368,13 +426,20 @@ fn start_clip(ui: &AppWindow, id: i32, clip: Arc<[f32]>) {
         let Some(volume) = model.iter().find(|s| s.id == id).map(|s| s.volume) else {
             return;
         };
-        let blocks = playback_blocks();
-        if !send(Command::Play {
+        let play = || Command::Play {
             id: id as usize,
-            samples: clip,
+            samples: clip.clone(),
             volume,
-        }) {
-            return;
+        };
+        let mut blocks = playback_blocks();
+        if !send(play()) {
+            if !rebuild_engine(ui) {
+                return;
+            }
+            blocks = playback_blocks();
+            if !send(play()) {
+                return;
+            }
         }
         STARTED.with(|s| s.borrow_mut().insert(id, blocks));
         set_row(model, id, |s| {
@@ -701,14 +766,13 @@ fn main() -> Result<(), slint::PlatformError> {
     let weak = ui.as_weak();
     let f = fast.clone();
     let mut ticks = 0u32;
-    let wl = level.clone();
     idle.start(
         slint::TimerMode::Repeated,
         Duration::from_millis(250),
         move || {
             let Some(ui) = weak.upgrade() else { return };
             ticks = ticks.wrapping_add(1);
-            watchdog(&ui, &wl, ticks);
+            watchdog(&ui, ticks);
             let watching = ENGINE.with(|e| e.borrow().is_some())
                 && SETTINGS.with(|s| {
                     let s = s.borrow();

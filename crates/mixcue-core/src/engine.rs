@@ -77,36 +77,66 @@ pub struct Engine {
     pub playback: Arc<Playback>,
     heartbeat: Arc<AtomicU64>,
     errors_seen: u32,
-    last_beat: u64,
-    last_change: Instant,
+    mic_watch: Progress,
+    out_watch: Progress,
+    jammed: bool,
 }
 
 const STALL: Duration = Duration::from_secs(2);
+const OUTPUT_STALL: Duration = Duration::from_millis(1500);
+
+/// Wait before the next rebuild after `n` rebuilds in a row.
+pub fn rebuild_delay(n: u32) -> Duration {
+    Duration::from_secs(1u64 << n.min(5)).min(Duration::from_secs(30))
+}
+
+/// Tracks a counter that should keep moving and reports when it has stood still too long.
+#[derive(Clone, Copy, Debug)]
+pub struct Progress {
+    last: u64,
+    since: Instant,
+}
+
+impl Progress {
+    pub fn new(now: Instant) -> Self {
+        Self { last: 0, since: now }
+    }
+
+    pub fn stale(&mut self, value: u64, now: Instant, limit: Duration) -> bool {
+        if value != self.last {
+            self.last = value;
+            self.since = now;
+        }
+        now.duration_since(self.since) >= limit
+    }
+}
 
 impl Engine {
-    /// True when the streams reported an error or the mic delivered no audio for a while,
-    /// meaning the engine has to be rebuilt to hear the microphone again.
+    /// True when a stream reported an error, the mic or the output stopped running for a
+    /// while, or the command queue jammed, meaning the engine has to be rebuilt.
     pub fn stalled(&mut self) -> bool {
         let errors = self.stats.stream_errors.load(Ordering::Relaxed);
         let beat = self.heartbeat.load(Ordering::Relaxed);
+        let blocks = self.playback.blocks.load(Ordering::Acquire);
         let now = Instant::now();
-        if beat != self.last_beat {
-            self.last_beat = beat;
-            self.last_change = now;
-        }
+        let mic = self.mic_watch.stale(beat, now, STALL);
+        let out = self.out_watch.stale(blocks, now, OUTPUT_STALL);
         if errors != self.errors_seen {
             self.errors_seen = errors;
             return true;
         }
-        now.duration_since(self.last_change) >= STALL
+        self.jammed || mic || out
     }
 
     pub fn set_monitor_mix(&mut self, mic: bool, sounds: bool) {
-        let _ = self.commands.push(Command::MonitorMix { mic, sounds });
+        self.send(Command::MonitorMix { mic, sounds });
     }
 
-    pub fn send(&mut self, cmd: Command) {
-        let _ = self.commands.push(cmd);
+    /// False when the audio thread is not taking commands; the engine then reports stalled.
+    pub fn send(&mut self, cmd: Command) -> bool {
+        let ok = self.commands.push(cmd).is_ok();
+        self.jammed |= !ok;
+        ok
     }
 
     /// Plays the mic, the sounds, or both on `device` (name prefix, None for the default output).
@@ -138,9 +168,9 @@ impl Engine {
             self.stats.clone()
         )?;
         self.set_monitor_mix(mic, sounds);
-        self.commands
-            .push(Command::Monitor(Some(tx)))
-            .map_err(|_| EngineError::Stream("audio engine is not responding".into()))?;
+        if !self.send(Command::Monitor(Some(tx))) {
+            return Err(EngineError::Stream("audio engine is not responding".into()));
+        }
         stream.play().map_err(stream_err)?;
         self.monitor = Some(stream);
         Ok(())
@@ -148,7 +178,7 @@ impl Engine {
 
     pub fn stop_monitor(&mut self) {
         if self.monitor.take().is_some() {
-            let _ = self.commands.push(Command::Monitor(None));
+            self.send(Command::Monitor(None));
         }
         while self.retired.pop().is_ok() {}
     }
@@ -634,15 +664,37 @@ pub fn start(opts: Options) -> Result<Engine, EngineError> {
         playback,
         heartbeat,
         errors_seen: 0,
-        last_beat: 0,
-        last_change: Instant::now(),
+        mic_watch: Progress::new(Instant::now()),
+        out_watch: Progress::new(Instant::now()),
+        jammed: false,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{feed, MonitorCtx};
+    use super::{feed, rebuild_delay, MonitorCtx, Progress};
     use cpal::Sample;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn rebuild_delay_backs_off_to_a_cap() {
+        assert_eq!(rebuild_delay(0), Duration::from_secs(1));
+        assert_eq!(rebuild_delay(3), Duration::from_secs(8));
+        assert_eq!(rebuild_delay(5), Duration::from_secs(30));
+        assert_eq!(rebuild_delay(40), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn progress_goes_stale_only_when_the_counter_stops() {
+        let t0 = Instant::now();
+        let limit = Duration::from_millis(1500);
+        let mut p = Progress::new(t0);
+        assert!(!p.stale(0, t0 + Duration::from_millis(1000), limit));
+        assert!(!p.stale(5, t0 + Duration::from_millis(1600), limit));
+        assert!(!p.stale(5, t0 + Duration::from_millis(3000), limit));
+        assert!(p.stale(5, t0 + Duration::from_millis(3200), limit));
+        assert!(!p.stale(6, t0 + Duration::from_millis(3300), limit));
+    }
 
     #[test]
     fn monitor_follows_the_mix_across_rates() {
