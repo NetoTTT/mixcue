@@ -69,7 +69,12 @@ export component TrimEditor inherits Rectangle {
         if root.playing {
             root.stop-preview();
         } else if root.duration > 0 && root.end > root.start {
-            root.preview(root.start, root.end, root.fade-in, root.fade-out, root.cursor);
+            root.preview(root.start, root.end, root.fade-in, root.fade-out, -1);
+        }
+    }
+    function preview-from(ms: int) {
+        if root.duration > 0 && root.end > root.start {
+            root.preview(root.start, root.end, root.fade-in, root.fade-out, ms);
         }
     }
 
@@ -236,6 +241,7 @@ export component TrimEditor inherits Rectangle {
                                     root.grab = 0;
                                     root.active = 0;
                                     root.cursor = Math.round(root.ms-at(self.mouse-x));
+                                    root.preview-from(root.cursor);
                                 }
                             }
                             if event.kind == PointerEventKind.up {
@@ -312,7 +318,7 @@ export component TrimEditor inherits Rectangle {
                 spacing: Theme.s2;
                 Text {
                     horizontal-stretch: 1;
-                    text: @tr("Wheel: zoom · Shift+wheel, right/middle or Ctrl+drag, arrows: pan · Click: preview from there · Space: play/pause");
+                    text: @tr("Wheel: zoom · Shift+wheel, right/middle or Ctrl+drag, arrows: pan · Click: play from there · Space or Preview: play from the start of the cut");
                     color: Theme.faint;
                     font-size: Theme.type-caption;
                     vertical-alignment: center;
