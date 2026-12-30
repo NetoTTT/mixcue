@@ -1,6 +1,6 @@
 //! Waveform overview of a sound: min/max peaks per bucket, cached on disk per file version.
 
-use crate::decode::{self, DecodeError};
+use crate::decode::{DecodeError, Source};
 use std::path::{Path, PathBuf};
 
 pub const BUCKETS: usize = 1000;
@@ -148,8 +148,103 @@ fn key_for(path: &Path) -> Option<String> {
     Some(cache_key(&path.to_string_lossy(), mtime, meta.len()))
 }
 
+/// Running min/max of fixed-size groups of frames, so a long file is summarised without
+/// keeping its samples.
+pub struct Summary {
+    group: usize,
+    filled: usize,
+    current: (f32, f32),
+    pub peaks: Vec<(f32, f32)>,
+    pub frames: u64,
+}
+
+impl Summary {
+    pub fn new(group: usize) -> Self {
+        Self {
+            group: group.max(1),
+            filled: 0,
+            current: (0.0, 0.0),
+            peaks: Vec::new(),
+            frames: 0,
+        }
+    }
+
+    pub fn push(&mut self, samples: &[f32]) {
+        for s in samples {
+            self.current = (self.current.0.min(*s), self.current.1.max(*s));
+            self.filled += 1;
+            if self.filled == self.group {
+                self.peaks.push(self.current);
+                self.current = (0.0, 0.0);
+                self.filled = 0;
+            }
+        }
+        self.frames += samples.len() as u64;
+    }
+
+    pub fn finish(mut self, rate: u32, buckets: usize) -> Wave {
+        if self.filled > 0 {
+            self.peaks.push(self.current);
+        }
+        let duration_ms = (self.frames * 1000 / rate.max(1) as u64) as u32;
+        let n = buckets.min(self.peaks.len());
+        let len = self.peaks.len() as f64;
+        let peaks = reduce(&self.peaks, 0.0, len, n, |p| p);
+        Wave { duration_ms, peaks }
+    }
+}
+
+/// Waveform of `path` decoded piece by piece; `progress` gets 0..1 when the length is known.
+pub fn analyze(path: &Path, mut progress: impl FnMut(f32)) -> Result<Wave, DecodeError> {
+    let mut src = Source::open(path)?;
+    src.check_length()?;
+    let total = src.frames;
+    let mut sum = None::<Summary>;
+    let mut buf = Vec::new();
+    let mut last = -1i32;
+    while src.read(&mut buf)? {
+        let sum = sum.get_or_insert_with(|| Summary::new(src.rate as usize / 100));
+        sum.push(&buf);
+        buf.clear();
+        if sum.frames > src.rate as u64 * crate::decode::MAX_SECONDS as u64 {
+            return Err(DecodeError::TooLong);
+        }
+        if let Some(t) = total {
+            let pct = (sum.frames * 100 / t.max(1)).min(99) as i32;
+            if pct != last {
+                last = pct;
+                progress(pct as f32 / 100.0);
+            }
+        }
+    }
+    let sum = sum.ok_or_else(|| DecodeError::Corrupt("no audio".into()))?;
+    Ok(sum.finish(src.rate, BUCKETS))
+}
+
+/// Mono samples of `from_ms..to_ms` of `path` at the file's own rate.
+pub fn window(path: &Path, from_ms: u32, to_ms: u32) -> Result<(u32, Vec<f32>), DecodeError> {
+    let mut src = Source::open(path)?;
+    src.seek_ms(from_ms as u64);
+    let mut out = Vec::new();
+    loop {
+        let want = (to_ms.saturating_sub(from_ms) as u64 * src.rate as u64 / 1000) as usize;
+        if src.rate > 0 && out.len() >= want {
+            out.truncate(want);
+            break;
+        }
+        if !src.read(&mut out)? {
+            break;
+        }
+    }
+    Ok((src.rate, out))
+}
+
 /// Cached waveform of `path`, computed and stored in `dir` when missing or stale.
-pub fn load(path: &Path, dir: Option<&Path>) -> Result<Wave, DecodeError> {
+pub fn load(
+    path: &Path,
+    dir: Option<&Path>,
+    progress: impl FnMut(f32),
+) -> Result<Wave, DecodeError> {
     let file = dir
         .zip(key_for(path))
         .map(|(d, k)| d.join(format!("{k}.bin")));
@@ -160,8 +255,7 @@ pub fn load(path: &Path, dir: Option<&Path>) -> Result<Wave, DecodeError> {
     {
         return Ok(w);
     }
-    let samples = decode::load(path, RATE)?;
-    let wave = compute(&samples, RATE, BUCKETS);
+    let wave = analyze(path, progress)?;
     if let Some(f) = file {
         if let Some(d) = f.parent() {
             let _ = std::fs::create_dir_all(d);
@@ -204,6 +298,20 @@ mod tests {
         }
         assert!(Wave::decode(&bytes[..bytes.len() - 1]).is_none());
         assert!(Wave::decode(b"nope").is_none());
+    }
+
+    #[test]
+    fn summary_matches_full_compute() {
+        let samples: Vec<f32> = (0..20_000)
+            .map(|i| ((i * 7919) % 2001) as f32 / 1000.0 - 1.0)
+            .collect();
+        let mut sum = Summary::new(10);
+        for c in samples.chunks(777) {
+            sum.push(c);
+        }
+        let w = sum.finish(1000, 100);
+        assert_eq!(w.duration_ms, 20_000);
+        assert_eq!(w, compute(&samples, 1000, 100));
     }
 
     #[test]

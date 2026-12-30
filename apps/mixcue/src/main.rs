@@ -6,10 +6,12 @@ mod library;
 slint::include_modules!();
 
 use i18n::tr;
-use mixcue_core::decode::{self, DecodeError};
+use mixcue_core::decode::DecodeError;
 use mixcue_core::engine::{self, Command, Engine};
 use mixcue_core::gain::{self, QuietWatch};
+use mixcue_core::library::Trim;
 use mixcue_core::mixer::Span;
+use mixcue_core::stream::{self, Opened};
 use mixcue_core::Settings;
 use mixcue_platform::{InstallError, InstallStep, VirtualMic};
 use slint::{Model, ModelRc, SharedString, VecModel};
@@ -21,6 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 type Clip = (u32, Arc<[f32]>);
+type PreviewPcm = (String, u32, Arc<[f32]>);
 
 thread_local! {
     static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
@@ -33,7 +36,7 @@ thread_local! {
     static POLL: slint::Timer = slint::Timer::default();
     static PREVIEW: RefCell<Option<engine::Preview>> = const { RefCell::new(None) };
     static PREVIEW_TICK: RefCell<u64> = const { RefCell::new(0) };
-    static PREVIEW_PCM: RefCell<Option<(String, Arc<[f32]>)>> = const { RefCell::new(None) };
+    static PREVIEW_PCM: RefCell<Option<PreviewPcm>> = const { RefCell::new(None) };
     static PREVIEW_CLOCK: slint::Timer = slint::Timer::default();
 }
 
@@ -272,10 +275,7 @@ fn decode_error_text(e: &DecodeError) -> String {
     match e {
         DecodeError::Open(m) => i18n::trf("could not open the file ({})", &[m]),
         DecodeError::TooLarge => tr("the file is too large"),
-        DecodeError::TooLong => i18n::trf(
-            "sounds can be at most {} minutes long",
-            &[&(decode::MAX_SECONDS / 60).to_string()],
-        ),
+        DecodeError::TooLong => tr("sounds can be at most 1 hour long"),
         DecodeError::Unsupported => tr("this format is not supported"),
         DecodeError::Corrupt(m) => i18n::trf("the file is damaged ({})", &[m]),
     }
@@ -331,9 +331,14 @@ fn preview_ended(ui: &AppWindow) {
     ui.set_trim_playhead(-1);
 }
 
-const PREVIEW_RATE: u32 = 48000;
+fn with_preview_device<R>(open: impl FnOnce(Option<&str>) -> R) -> R {
+    match SETTINGS.with(|s| s.borrow().monitor_output.clone()) {
+        Some(id) => mixcue_platform::with_monitor_output(&id, open),
+        None => open(None),
+    }
+}
 
-fn preview(ui: &AppWindow, trim: mixcue_core::library::Trim, from_ms: i32) {
+fn preview(ui: &AppWindow, trim: Trim, from_ms: i32) {
     stop_preview();
     let Some(file) = library::trim_source() else {
         return;
@@ -343,30 +348,44 @@ fn preview(ui: &AppWindow, trim: mixcue_core::library::Trim, from_ms: i32) {
     if from_ms > trim.start_ms as i32 && (from_ms as u32) < end {
         trim.start_ms = from_ms as u32;
     }
+    let rate = match with_preview_device(engine::preview_rate) {
+        Ok(r) => r,
+        Err(e) => {
+            preview_ended(ui);
+            ui.set_notice(i18n::trf("Could not preview the sound: {}", &[&e.to_string()]).into());
+            return;
+        }
+    };
     ui.set_trim_playing(true);
     let cached = PREVIEW_PCM.with(|p| {
         p.borrow()
             .as_ref()
-            .filter(|(f, _)| *f == file)
-            .map(|(_, s)| s.clone())
+            .filter(|(f, r, _)| *f == file && *r == rate)
+            .map(|(_, _, s)| s.clone())
     });
     if let Some(samples) = cached {
-        start_preview(ui, &samples, trim);
+        start_preview(ui, Opened::Memory(samples), rate, trim);
         return;
     }
     let tick = PREVIEW_TICK.with(|t| *t.borrow());
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        let result = decode::load(std::path::Path::new(&file), PREVIEW_RATE);
+        let result = stream::open(
+            std::path::Path::new(&file),
+            rate,
+            trim.start_ms,
+            trim.end_ms,
+        );
         let _ = weak.upgrade_in_event_loop(move |ui| {
             if PREVIEW_TICK.with(|t| *t.borrow()) != tick || !ui.get_trim_open() {
                 return;
             }
             match result {
-                Ok(s) => {
-                    let samples: Arc<[f32]> = s;
-                    PREVIEW_PCM.with(|p| *p.borrow_mut() = Some((file, samples.clone())));
-                    start_preview(&ui, &samples, trim);
+                Ok(opened) => {
+                    if let Opened::Memory(samples) = &opened {
+                        PREVIEW_PCM.with(|p| *p.borrow_mut() = Some((file, rate, samples.clone())));
+                    }
+                    start_preview(&ui, opened, rate, trim);
                 }
                 Err(e) => {
                     preview_ended(&ui);
@@ -377,13 +396,17 @@ fn preview(ui: &AppWindow, trim: mixcue_core::library::Trim, from_ms: i32) {
     });
 }
 
-fn start_preview(ui: &AppWindow, samples: &[f32], trim: mixcue_core::library::Trim) {
-    let span = span_for(samples.len(), PREVIEW_RATE, trim);
-    let device = SETTINGS.with(|s| s.borrow().monitor_output.clone());
-    let open = |dev: Option<&str>| engine::preview(dev, samples, PREVIEW_RATE, span);
-    let result = match device {
-        Some(id) => mixcue_platform::with_monitor_output(&id, open),
-        None => open(None),
+fn start_preview(ui: &AppWindow, opened: Opened, rate: u32, trim: Trim) {
+    let frames = |ms: u32| (ms as u64 * rate as u64 / 1000) as usize;
+    let result = match opened {
+        Opened::Memory(samples) => with_preview_device(|dev| {
+            let span = span_for(samples.len(), rate, trim);
+            engine::preview(dev, engine::PreviewSource::Memory(&samples, rate, span))
+        }),
+        Opened::Stream(s) => with_preview_device(|dev| {
+            let fades = (frames(trim.fade_in_ms), frames(trim.fade_out_ms));
+            engine::preview(dev, engine::PreviewSource::Stream(s, fades.0, fades.1))
+        }),
     };
     match result {
         Ok(p) => {
@@ -420,18 +443,37 @@ fn start_preview(ui: &AppWindow, samples: &[f32], trim: mixcue_core::library::Tr
 }
 
 fn start_clip(ui: &AppWindow, id: i32, clip: Arc<[f32]>, rate: u32) {
+    let span = span_for(clip.len(), rate, library::trim_of(id));
+    start_voice(ui, id, |volume| Command::Play {
+        id: id as usize,
+        samples: clip,
+        span,
+        volume,
+    });
+}
+
+fn start_stream(ui: &AppWindow, id: i32, stream: stream::Stream, trim: Trim) {
+    let frames = |ms: u32| (ms as u64 * stream.rate as u64 / 1000) as usize;
+    let span = Span::stream(
+        stream.frames,
+        frames(trim.fade_in_ms),
+        frames(trim.fade_out_ms),
+    );
+    start_voice(ui, id, |volume| Command::PlayStream {
+        id: id as usize,
+        stream,
+        span,
+        volume,
+    });
+}
+
+fn start_voice(ui: &AppWindow, id: i32, command: impl FnOnce(f32) -> Command) {
     with_sounds(ui, |model| {
         let Some(volume) = model.iter().find(|s| s.id == id).map(|s| s.volume) else {
             return;
         };
         let blocks = playback_blocks();
-        let span = span_for(clip.len(), rate, library::trim_of(id));
-        if !send(Command::Play {
-            id: id as usize,
-            samples: clip,
-            span,
-            volume,
-        }) {
+        if !send(command(volume)) {
             return;
         }
         STARTED.with(|s| s.borrow_mut().insert(id, blocks));
@@ -660,10 +702,12 @@ fn main() -> Result<(), slint::PlatformError> {
             .map(|s| s.name.to_string())
             .unwrap_or_default();
         let weak = ui.as_weak();
+        let trim = library::trim_of(id);
         std::thread::spawn(move || {
-            let result = decode::load(&path, rate);
+            let result = stream::open(&path, rate, trim.start_ms, trim.end_ms);
             let _ = weak.upgrade_in_event_loop(move |ui| match result {
-                Ok(clip) => {
+                Ok(Opened::Stream(s)) => start_stream(&ui, id, s, trim),
+                Ok(Opened::Memory(clip)) => {
                     if let Some((_, old)) =
                         CLIPS.with(|c| c.borrow_mut().insert(id, (rate, clip.clone())))
                     {

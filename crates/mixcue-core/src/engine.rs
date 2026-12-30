@@ -17,6 +17,12 @@ pub enum Command {
         span: Span,
         volume: f32,
     },
+    PlayStream {
+        id: usize,
+        stream: crate::stream::Stream,
+        span: Span,
+        volume: f32,
+    },
     Stop(usize),
     StopAll,
     SoundVolume {
@@ -33,6 +39,7 @@ pub enum EngineError {
     NoInput,
     NoOutput(String),
     Stream(String),
+    Decode(crate::decode::DecodeError),
 }
 
 impl std::fmt::Display for EngineError {
@@ -41,6 +48,7 @@ impl std::fmt::Display for EngineError {
             Self::NoInput => write!(f, "no microphone found"),
             Self::NoOutput(n) => write!(f, "output device not found: {n}"),
             Self::Stream(e) => write!(f, "{e}"),
+            Self::Decode(e) => write!(f, "{e}"),
         }
     }
 }
@@ -315,6 +323,12 @@ impl OutputCtx {
                     span,
                     volume,
                 } => self.mixer.play(id, samples, span, volume),
+                Command::PlayStream {
+                    id,
+                    stream,
+                    span,
+                    volume,
+                } => self.mixer.play_stream(id, stream, span, volume),
                 Command::Stop(id) => self.mixer.stop(id),
                 Command::StopAll => self.mixer.stop_all(),
                 Command::SoundVolume { id, volume } => self.mixer.set_volume(id, volume),
@@ -439,8 +453,9 @@ impl PreviewCtx {
             for (frame, s) in block.chunks_exact_mut(ch).zip(mono.iter()) {
                 frame.fill((*s).to_sample::<T>());
             }
-            self.played.fetch_add(mono.len(), Ordering::Relaxed);
         }
+        let p = self.mixer.position(0).unwrap_or(usize::MAX);
+        self.played.store(p, Ordering::Relaxed);
     }
 }
 
@@ -456,37 +471,57 @@ where
         .map_err(stream_err)
 }
 
-/// Plays `span` of `samples` (mono at `rate`) on `device` only, never on the virtual mic.
-/// Playback lasts while the returned value is alive.
-pub fn preview(
-    device: Option<&str>,
-    samples: &[f32],
-    rate: u32,
-    span: Span,
-) -> Result<Preview, EngineError> {
+fn preview_device(device: Option<&str>) -> Result<cpal::Device, EngineError> {
     let host = cpal::default_host();
-    let dev = match device {
-        Some(p) => find_output(&host, p).ok_or_else(|| EngineError::NoOutput(p.into()))?,
+    match device {
+        Some(p) => find_output(&host, p).ok_or_else(|| EngineError::NoOutput(p.into())),
         None => host
             .default_output_device()
-            .ok_or_else(|| EngineError::NoOutput("default".into()))?,
-    };
+            .ok_or_else(|| EngineError::NoOutput("default".into())),
+    }
+}
+
+/// Sample rate previews on `device` play at, so a stream can be opened at it beforehand.
+pub fn preview_rate(device: Option<&str>) -> Result<u32, EngineError> {
+    let dev = preview_device(device)?;
+    let sup = dev.default_output_config().map_err(stream_err)?;
+    Ok(stream_config(&sup).sample_rate)
+}
+
+pub enum PreviewSource<'a> {
+    /// Mono samples at a rate, with the span to play.
+    Memory(&'a [f32], u32, Span),
+    /// A disk stream opened at [`preview_rate`], with fade lengths in frames.
+    Stream(crate::stream::Stream, usize, usize),
+}
+
+/// Plays a sound on `device` only, never on the virtual mic.
+/// Playback lasts while the returned value is alive.
+pub fn preview(device: Option<&str>, source: PreviewSource) -> Result<Preview, EngineError> {
+    let dev = preview_device(device)?;
     let sup = dev.default_output_config().map_err(stream_err)?;
     let cfg = stream_config(&sup);
-    let span = span.clamp(samples.len());
-    let slice = &samples[span.start..span.end];
     let out_rate = cfg.sample_rate;
-    let clip: Arc<[f32]> = crate::dsp::Resampler::convert(slice, rate, out_rate).into();
-    let scale = |n: usize| (n as u64 * out_rate as u64 / rate.max(1) as u64) as usize;
-    let span = Span {
-        start: 0,
-        end: clip.len(),
-        fade_in: scale(span.fade_in),
-        fade_out: scale(span.fade_out),
-    };
-    let len = clip.len();
     let mut mixer = Mixer::with_capacity(1);
-    mixer.play(0, clip, span, 1.0);
+    match source {
+        PreviewSource::Memory(samples, rate, span) => {
+            let span = span.clamp(samples.len());
+            let slice = &samples[span.start..span.end];
+            let clip: Arc<[f32]> = crate::dsp::Resampler::convert(slice, rate, out_rate).into();
+            let scale = |n: usize| (n as u64 * out_rate as u64 / rate.max(1) as u64) as usize;
+            let span = Span {
+                start: 0,
+                end: clip.len(),
+                fade_in: scale(span.fade_in),
+                fade_out: scale(span.fade_out),
+            };
+            mixer.play(0, clip, span, 1.0);
+        }
+        PreviewSource::Stream(stream, fade_in, fade_out) => {
+            let span = Span::stream(stream.frames, fade_in, fade_out);
+            mixer.play_stream(0, stream, span, 1.0);
+        }
+    }
     let played = Arc::new(AtomicUsize::new(0));
     let ctx = PreviewCtx {
         mixer,
@@ -499,7 +534,6 @@ pub fn preview(
     Ok(Preview {
         _stream: stream,
         played,
-        len,
         rate: out_rate,
     })
 }
@@ -507,19 +541,18 @@ pub fn preview(
 pub struct Preview {
     _stream: cpal::Stream,
     played: Arc<AtomicUsize>,
-    len: usize,
     rate: u32,
 }
 
 impl Preview {
-    /// Milliseconds of the previewed span already handed to the device.
+    /// Milliseconds of the previewed span already played.
     pub fn position_ms(&self) -> u32 {
-        let n = self.played.load(Ordering::Relaxed).min(self.len);
-        (n as u64 * 1000 / self.rate.max(1) as u64) as u32
+        let n = self.played.load(Ordering::Relaxed);
+        (n.min(u32::MAX as usize) as u64 * 1000 / self.rate.max(1) as u64) as u32
     }
 
     pub fn finished(&self) -> bool {
-        self.played.load(Ordering::Relaxed) >= self.len
+        self.played.load(Ordering::Relaxed) == usize::MAX
     }
 }
 

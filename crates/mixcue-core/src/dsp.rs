@@ -116,6 +116,43 @@ impl Resampler {
     }
 }
 
+/// Incremental form of [`Resampler::convert`]: feeding a clip in pieces yields the same samples.
+pub struct StreamResampler {
+    rs: Resampler,
+    primed: usize,
+}
+
+impl StreamResampler {
+    pub fn new(in_rate: u32, out_rate: u32) -> Self {
+        Self {
+            rs: Resampler::new(in_rate, out_rate),
+            primed: 0,
+        }
+    }
+
+    pub fn push(&mut self, input: &[f32], out: &mut Vec<f32>) {
+        let step = self.rs.step;
+        for &s in input {
+            if self.primed <= HALF {
+                self.rs.push(s);
+                self.primed += 1;
+                self.rs.frac = 0.0;
+                continue;
+            }
+            while self.rs.frac < 1.0 {
+                out.push(self.rs.value());
+                self.rs.frac += step;
+            }
+            self.rs.frac -= 1.0;
+            self.rs.push(s);
+        }
+    }
+
+    pub fn finish(&mut self, out: &mut Vec<f32>) {
+        self.push(&[0.0; TAPS], out);
+    }
+}
+
 /// Folds an interleaved frame to mono. With two or more channels it tracks the level of the
 /// first two and uses only the louder one when the other is more than 20 dB below it
 /// (common on USB mics that only feed one side), otherwise it averages them.
@@ -363,6 +400,24 @@ impl MicPath {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stream_resampler_matches_offline_conversion() {
+        let input: Vec<f32> = (0..5000).map(|i| (i as f32 * 0.037).sin()).collect();
+        for (a, b) in [(44100, 48000), (48000, 8000), (22050, 48000)] {
+            let whole = Resampler::convert(&input, a, b);
+            let mut rs = StreamResampler::new(a, b);
+            let mut out = Vec::new();
+            for chunk in input.chunks(333) {
+                rs.push(chunk, &mut out);
+            }
+            rs.finish(&mut out);
+            assert!(out.len() >= whole.len(), "{a}->{b}");
+            for (x, y) in out.iter().zip(&whole) {
+                assert!((x - y).abs() < 1e-6, "{a}->{b}");
+            }
+        }
+    }
 
     struct Lcg(u64);
     impl Lcg {

@@ -1,7 +1,10 @@
+use crate::stream::{self, Shared};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 pub const MAX_VOICES: usize = 32;
+pub const MAX_STREAMS: usize = 8;
+const RECOVER: usize = 256;
 
 /// Lock-free snapshot of what is playing, written by the audio thread after every block.
 /// Each slot packs `id + 1` in the high half and progress in millionths in the low half.
@@ -80,6 +83,26 @@ impl Span {
         }
     }
 
+    /// Span of a stream that starts at its first frame and lasts `frames` (None when unknown,
+    /// which disables the fade-out).
+    pub fn stream(frames: Option<usize>, fade_in: usize, fade_out: usize) -> Self {
+        match frames {
+            Some(n) => Self {
+                start: 0,
+                end: n,
+                fade_in,
+                fade_out,
+            }
+            .clamp(n),
+            None => Self {
+                start: 0,
+                end: usize::MAX,
+                fade_in,
+                fade_out: 0,
+            },
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.end - self.start
     }
@@ -103,12 +126,107 @@ impl Span {
     }
 }
 
+pub enum Source {
+    Memory(Arc<[f32]>),
+    Stream {
+        rx: rtrb::Consumer<f32>,
+        shared: Arc<Shared>,
+        rate: u32,
+        started: bool,
+        recover: usize,
+    },
+}
+
 pub struct Voice {
     pub id: usize,
-    pub samples: Arc<[f32]>,
+    pub source: Source,
     pub span: Span,
     pub pos: usize,
     pub volume: f32,
+    done: bool,
+}
+
+impl Voice {
+    fn is_stream(&self) -> bool {
+        matches!(self.source, Source::Stream { .. })
+    }
+
+    fn mix(&mut self, out: &mut [f32]) {
+        let want = out.len().min(self.span.end - self.pos);
+        let span = self.span;
+        let (pos, volume) = (self.pos, self.volume);
+        match &mut self.source {
+            Source::Memory(samples) => {
+                add(
+                    &mut out[..want],
+                    &samples[pos..pos + want],
+                    span,
+                    pos,
+                    volume,
+                    0,
+                );
+                self.pos += want;
+                self.done = self.pos >= span.end;
+            }
+            Source::Stream {
+                rx,
+                shared,
+                rate,
+                started,
+                recover,
+            } => {
+                let eof = shared.eof.load(Ordering::Acquire);
+                if !*started {
+                    let prefill = stream::PREFILL_MS * *rate as usize / 1000;
+                    if rx.slots() < prefill.min(span.end - pos) && !eof {
+                        return;
+                    }
+                    *started = true;
+                }
+                let n = want.min(rx.slots());
+                if let Ok(chunk) = rx.read_chunk(n) {
+                    let (a, b) = chunk.as_slices();
+                    add(&mut out[..a.len()], a, span, pos, volume, *recover);
+                    let r = recover.saturating_sub(a.len());
+                    add(&mut out[a.len()..n], b, span, pos + a.len(), volume, r);
+                    chunk.commit_all();
+                }
+                self.pos += n;
+                if n < want {
+                    if eof && rx.is_empty() {
+                        self.done = true;
+                    } else {
+                        *recover = RECOVER;
+                    }
+                } else {
+                    *recover = recover.saturating_sub(n);
+                }
+                self.done |= self.pos >= span.end;
+            }
+        }
+    }
+}
+
+/// Adds `src * volume` to `out` with the span fades at `pos`, ramping in over the first
+/// `recover` frames left of a `RECOVER`-long fade after an underrun.
+fn add(out: &mut [f32], src: &[f32], span: Span, pos: usize, volume: f32, recover: usize) {
+    let fades = pos < span.start + span.fade_in
+        || pos + out.len() + span.fade_out > span.end
+        || recover > 0;
+    if fades {
+        for (k, (o, s)) in out.iter_mut().zip(src).enumerate() {
+            let r = if k < recover {
+                (RECOVER - recover + k) as f32 / RECOVER as f32
+            } else {
+                1.0
+            };
+            *o += s * volume * span.gain(pos + k) * r;
+        }
+    } else {
+        for (o, s) in out.iter_mut().zip(src) {
+            *o += s * volume;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -124,8 +242,31 @@ impl Mixer {
     }
 
     pub fn play(&mut self, id: usize, samples: Arc<[f32]>, span: Span, volume: f32) {
-        self.stop(id);
         let span = span.clamp(samples.len());
+        self.start(id, Source::Memory(samples), span, volume);
+    }
+
+    /// Plays a disk stream whose frame 0 is `span.start`. Past `MAX_STREAMS` the oldest
+    /// stream stops.
+    pub fn play_stream(&mut self, id: usize, s: stream::Stream, span: Span, volume: f32) {
+        self.stop(id);
+        if self.voices.iter().filter(|v| v.is_stream()).count() >= MAX_STREAMS {
+            if let Some(i) = self.voices.iter().position(|v| v.is_stream()) {
+                self.voices.remove(i);
+            }
+        }
+        let source = Source::Stream {
+            rx: s.rx,
+            shared: s.shared,
+            rate: s.rate,
+            started: false,
+            recover: 0,
+        };
+        self.start(id, source, span, volume);
+    }
+
+    fn start(&mut self, id: usize, source: Source, span: Span, volume: f32) {
+        self.stop(id);
         if span.is_empty() {
             return;
         }
@@ -134,10 +275,11 @@ impl Mixer {
         }
         self.voices.push(Voice {
             id,
-            samples,
+            source,
             span,
             pos: span.start,
             volume,
+            done: false,
         });
     }
 
@@ -171,26 +313,21 @@ impl Mixer {
         self.voices.iter().any(|v| v.id == id)
     }
 
+    /// Frames of voice `id` already mixed, counted from the start of its span.
+    pub fn position(&self, id: usize) -> Option<usize> {
+        self.voices
+            .iter()
+            .find(|v| v.id == id)
+            .map(|v| v.pos - v.span.start)
+    }
+
     /// Adds every playing voice on top of `out` (which already holds the mic signal) and limits
     /// peaks softly above -3 dBFS so mixed sounds do not hard-clip.
     pub fn mix_into(&mut self, out: &mut [f32]) {
         for v in &mut self.voices {
-            let n = out.len().min(v.span.end - v.pos);
-            let fades =
-                v.pos < v.span.start + v.span.fade_in || v.pos + n + v.span.fade_out > v.span.end;
-            let src = &v.samples[v.pos..v.pos + n];
-            if fades {
-                for (k, (o, s)) in out[..n].iter_mut().zip(src).enumerate() {
-                    *o += s * v.volume * v.span.gain(v.pos + k);
-                }
-            } else {
-                for (o, s) in out[..n].iter_mut().zip(src) {
-                    *o += s * v.volume;
-                }
-            }
-            v.pos += n;
+            v.mix(out);
         }
-        self.voices.retain(|v| v.pos < v.span.end);
+        self.voices.retain(|v| !v.done);
     }
 }
 
@@ -280,5 +417,83 @@ mod tests {
         m.mix_into(&mut buf);
         assert_eq!(buf, [3.0, 4.0, 5.0, 0.0, 0.0]);
         assert!(!m.is_playing(1));
+    }
+
+    fn fake_stream(cap: usize) -> (rtrb::Producer<f32>, Arc<Shared>, stream::Stream) {
+        let (tx, rx) = rtrb::RingBuffer::new(cap);
+        let shared = Arc::new(Shared::default());
+        let s = stream::Stream {
+            rx,
+            shared: shared.clone(),
+            frames: None,
+            rate: 1000,
+        };
+        (tx, shared, s)
+    }
+
+    #[test]
+    fn stream_waits_for_prefill_then_plays() {
+        let mut m = Mixer::default();
+        let (mut tx, shared, s) = fake_stream(64);
+        m.play_stream(1, s, Span::stream(Some(6), 0, 0), 1.0);
+        tx.push(0.5).unwrap();
+        let mut buf = [0.0f32; 4];
+        m.mix_into(&mut buf);
+        assert_eq!(buf, [0.0; 4]);
+        assert_eq!(m.position(1), Some(0));
+        for _ in 0..5 {
+            tx.push(0.5).unwrap();
+        }
+        shared.eof.store(true, Ordering::Release);
+        m.mix_into(&mut buf);
+        assert_eq!(buf, [0.5; 4]);
+        let mut buf = [0.0f32; 4];
+        m.mix_into(&mut buf);
+        assert_eq!(buf, [0.5, 0.5, 0.0, 0.0]);
+        assert!(!m.is_playing(1));
+    }
+
+    #[test]
+    fn underrun_is_silent_and_recovers_with_a_ramp() {
+        let mut m = Mixer::default();
+        let (mut tx, shared, s) = fake_stream(4096);
+        m.play_stream(2, s, Span::stream(None, 0, 0), 1.0);
+        for _ in 0..1024 {
+            tx.push(1.0).unwrap();
+        }
+        let mut buf = vec![0.0f32; 1024];
+        m.mix_into(&mut buf);
+        assert!(buf.iter().all(|s| *s == 1.0));
+        let mut buf = vec![0.0f32; 512];
+        m.mix_into(&mut buf);
+        assert!(buf.iter().all(|s| *s == 0.0));
+        assert!(m.is_playing(2));
+        for _ in 0..1024 {
+            tx.push(1.0).unwrap();
+        }
+        let mut buf = vec![0.0f32; 1024];
+        m.mix_into(&mut buf);
+        assert_eq!(buf[0], 0.0);
+        assert!(buf[1] > 0.0 && buf[1] < 0.1);
+        assert!(buf[..RECOVER].windows(2).all(|w| w[1] >= w[0]));
+        assert_eq!(buf[RECOVER], 1.0);
+        assert_eq!(m.position(2), Some(2048));
+        shared.eof.store(true, Ordering::Release);
+        m.mix_into(&mut buf);
+        assert!(!m.is_playing(2));
+    }
+
+    #[test]
+    fn caps_concurrent_streams() {
+        let mut m = Mixer::default();
+        let mut keep = Vec::new();
+        for id in 0..MAX_STREAMS + 2 {
+            let (tx, _, s) = fake_stream(8);
+            keep.push(tx);
+            m.play_stream(id, s, Span::stream(None, 0, 0), 1.0);
+        }
+        assert!(!m.is_playing(0) && !m.is_playing(1));
+        assert!((2..MAX_STREAMS + 2).all(|id| m.is_playing(id)));
+        assert!(keep[0].is_abandoned());
     }
 }

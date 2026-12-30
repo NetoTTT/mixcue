@@ -111,8 +111,8 @@ msgstr "não foi possível abrir o arquivo ({})"
 msgid "the file is too large"
 msgstr "o arquivo é grande demais"
 
-msgid "sounds can be at most {} minutes long"
-msgstr "os sons podem ter no máximo {} minutos"
+msgid "sounds can be at most 1 hour long"
+msgstr "os sons podem ter no máximo 1 hora"
 
 msgid "this format is not supported"
 msgstr "este formato não é suportado"
@@ -266,6 +266,9 @@ msgstr "Cortar {}"
 
 msgid "Loading waveform…"
 msgstr "Carregando a forma de onda…"
+
+msgid "Analyzing… {}%"
+msgstr "Analisando… {}%"
 
 msgid "Start {}"
 msgstr "Início {}"

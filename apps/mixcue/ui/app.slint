@@ -65,6 +65,7 @@ export component AppWindow inherits Window {
     in-out property <int> trim-cursor: -1;
     in property <bool> trim-playing;
     in property <string> trim-error;
+    in property <int> trim-progress: -1;
     in-out property <int> trim-start;
     in-out property <int> trim-end;
     in-out property <int> trim-fade-in;
@@ -391,6 +392,7 @@ export component AppWindow inherits Window {
         cursor <=> root.trim-cursor;
         playing: root.trim-playing;
         error: root.trim-error;
+        progress: root.trim-progress;
         start <=> root.trim-start;
         end <=> root.trim-end;
         fade-in <=> root.trim-fade-in;

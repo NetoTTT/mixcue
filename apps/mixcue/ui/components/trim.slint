@@ -20,6 +20,7 @@ export component TrimEditor inherits Rectangle {
     in-out property <int> cursor: -1;
     in property <bool> playing;
     in property <string> error;
+    in property <int> progress: -1;
     in-out property <int> start;
     in-out property <int> end;
     in-out property <int> fade-in;
@@ -139,7 +140,7 @@ export component TrimEditor inherits Rectangle {
                     background: Theme.key;
                     clip: true;
                     if root.duration <= 0: Text {
-                        text: root.error != "" ? root.error : @tr("Loading waveform…");
+                        text: root.error != "" ? root.error : root.progress >= 0 ? @tr("Analyzing… {}%", root.progress) : @tr("Loading waveform…");
                         color: root.error != "" ? Theme.coral : Theme.faint;
                         font-size: Theme.type-body;
                     }

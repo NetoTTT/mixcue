@@ -38,11 +38,23 @@ struct State {
 
 struct TrimTarget {
     key: String,
+    file: String,
     duration: u32,
     wave: Option<mixcue_core::wave::Wave>,
     samples: Option<std::sync::Arc<[f32]>>,
+    window: Option<Window>,
+    window_busy: bool,
     gain: f32,
 }
+
+struct Window {
+    from_ms: f64,
+    to_ms: f64,
+    rate: u32,
+    samples: Vec<f32>,
+}
+
+const DETAIL_MS: f64 = 60_000.0;
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
@@ -161,9 +173,12 @@ fn open_trim(ui: &AppWindow, id: i32) {
         let n = s.lib.next_clip(&file);
         s.trim = Some(TrimTarget {
             key: key.clone(),
+            file: file.clone(),
             duration: 0,
             wave: None,
             samples: None,
+            window: None,
+            window_busy: false,
             gain: 1.0,
         });
         Some((key, file, entry, n))
@@ -188,6 +203,7 @@ fn open_trim(ui: &AppWindow, id: i32) {
     ui.set_trim_playhead(-1);
     ui.set_trim_cursor(-1);
     ui.set_trim_error(SharedString::new());
+    ui.set_trim_progress(-1);
     ui.set_trim_start(t.start_ms as i32);
     ui.set_trim_end(t.end_ms.map_or(0, |e| e as i32));
     ui.set_trim_fade_in(fades.0 as i32);
@@ -197,13 +213,25 @@ fn open_trim(ui: &AppWindow, id: i32) {
     std::thread::spawn(move || {
         use mixcue_core::wave;
         let path = Path::new(&file);
-        let result = wave::load(path, wave::cache_dir().as_deref());
-        let ok = result.is_ok();
+        let progress_ui = weak.clone();
+        let progress_key = key.clone();
+        let result = wave::load(path, wave::cache_dir().as_deref(), |p| {
+            let k = progress_key.clone();
+            let _ = progress_ui.upgrade_in_event_loop(move |ui| {
+                if trim_is(&ui, &k) {
+                    ui.set_trim_progress((p * 100.0).round() as i32);
+                }
+            });
+        });
+        let short = result
+            .as_ref()
+            .is_ok_and(|w| !mixcue_core::decode::streams(Some(w.duration_ms as u64)));
         let k = key.clone();
         let _ = weak.upgrade_in_event_loop(move |ui| {
             if !trim_is(&ui, &k) {
                 return;
             }
+            ui.set_trim_progress(-1);
             match result {
                 Ok(w) => {
                     let t = t.clamp(w.duration_ms);
@@ -222,7 +250,7 @@ fn open_trim(ui: &AppWindow, id: i32) {
                 Err(e) => ui.set_trim_error(crate::decode_error_text(&e).into()),
             }
         });
-        if !ok {
+        if !short {
             return;
         }
         let Ok(samples) = mixcue_core::decode::load(path, wave::RATE) else {
@@ -251,12 +279,31 @@ fn trim_is(ui: &AppWindow, key: &str) -> bool {
 fn trim_render(ui: &AppWindow, from_ms: f32, to_ms: f32, width: i32, height: i32) {
     use mixcue_core::wave;
     let (w, h) = (width.clamp(1, 8192) as u32, height.clamp(1, 2048) as u32);
+    let (a, b) = (from_ms as f64, to_ms.max(from_ms + 1.0) as f64);
+    let mut fetch = None;
     let Some((cols, gain)) = with_state(|s| {
-        let t = s.trim.as_ref()?;
-        let (a, b) = (from_ms as f64, to_ms.max(from_ms + 1.0) as f64);
-        let cols = match (&t.samples, &t.wave) {
-            (Some(x), _) => wave::columns(x, wave::RATE, a, b, w as usize),
-            (None, Some(v)) => v.columns(a, b, w as usize),
+        let t = s.trim.as_mut()?;
+        let cached = t
+            .window
+            .as_ref()
+            .filter(|x| x.from_ms <= a && x.to_ms >= b.min(t.duration as f64));
+        let cols = match (&t.samples, cached, &t.wave) {
+            (Some(x), _, _) => wave::columns(x, wave::RATE, a, b, w as usize),
+            (None, Some(x), _) => {
+                wave::columns(&x.samples, x.rate, a - x.from_ms, b - x.from_ms, w as usize)
+            }
+            (None, None, Some(v)) => {
+                let coarse =
+                    v.duration_ms as f64 / v.peaks.len().max(1) as f64 > (b - a) / w as f64;
+                if coarse && b - a <= DETAIL_MS && !t.window_busy {
+                    let span = b - a;
+                    let from = (a - span / 2.0).max(0.0);
+                    let to = (b + span / 2.0).min(t.duration as f64);
+                    t.window_busy = true;
+                    fetch = Some((t.key.clone(), t.file.clone(), from, to));
+                }
+                v.columns(a, b, w as usize)
+            }
             _ => return None,
         };
         Some((cols, t.gain))
@@ -264,6 +311,32 @@ fn trim_render(ui: &AppWindow, from_ms: f32, to_ms: f32, width: i32, height: i32
         return;
     };
     ui.set_trim_wave(draw_wave(&cols, gain, w, h));
+    if let Some((key, file, from, to)) = fetch {
+        let weak = ui.as_weak();
+        std::thread::spawn(move || {
+            let result = wave::window(Path::new(&file), from as u32, to.ceil() as u32);
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                if !trim_is(&ui, &key) {
+                    return;
+                }
+                let Ok((rate, samples)) = result else {
+                    return;
+                };
+                with_state(|s| {
+                    if let Some(t) = s.trim.as_mut() {
+                        t.window_busy = false;
+                        t.window = Some(Window {
+                            from_ms: from,
+                            to_ms: to,
+                            rate,
+                            samples,
+                        });
+                    }
+                });
+                ui.set_trim_data_rev(ui.get_trim_data_rev() + 1);
+            });
+        });
+    }
 }
 
 fn draw_wave(cols: &[(f32, f32)], gain: f32, w: u32, h: u32) -> slint::Image {
