@@ -214,9 +214,11 @@ fn endpoint_key(id: &str, flow: Flow) -> Option<String> {
 }
 
 /// Sets the driver part of "Name (Driver)". Needs administrator rights.
-pub fn set_interface_name(id: &str, flow: Flow, name: &str) -> bool {
+/// `Some(false)` when the registry already held that name.
+pub fn set_interface_name(id: &str, flow: Flow, name: &str) -> Option<bool> {
     use windows::Win32::System::Registry::{
-        RegCloseKey, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_SET_VALUE, REG_SZ,
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_LOCAL_MACHINE,
+        KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ,
     };
     if let Ok(p) = policy() {
         let w = wide(id);
@@ -230,28 +232,39 @@ pub fn set_interface_name(id: &str, flow: Flow, name: &str) -> bool {
             );
         }
     }
-    let Some(path) = endpoint_key(id, flow) else {
-        return false;
-    };
+    let path = endpoint_key(id, flow)?;
     let (path, value_name, data) = (wide(&path), wide(INTERFACE_NAME_VALUE), wide(name));
     let bytes: Vec<u8> = data.iter().flat_map(|c| c.to_le_bytes()).collect();
     unsafe {
         let mut key = HKEY::default();
-        if RegOpenKeyExW(
+        RegOpenKeyExW(
             HKEY_LOCAL_MACHINE,
             PCWSTR(path.as_ptr()),
             None,
-            KEY_SET_VALUE,
+            KEY_QUERY_VALUE | KEY_SET_VALUE,
             &mut key,
         )
-        .is_err()
-        {
-            return false;
-        }
-        let ok =
-            RegSetValueExW(key, PCWSTR(value_name.as_ptr()), None, REG_SZ, Some(&bytes)).is_ok();
+        .ok()
+        .ok()?;
+        let mut current = vec![0u8; bytes.len() + 2];
+        let mut len = current.len() as u32;
+        let same = RegQueryValueExW(
+            key,
+            PCWSTR(value_name.as_ptr()),
+            None,
+            None,
+            Some(current.as_mut_ptr()),
+            Some(&mut len),
+        )
+        .is_ok()
+            && current[..len as usize]
+                .strip_suffix(&[0, 0])
+                .unwrap_or(&current[..len as usize])
+                == bytes.strip_suffix(&[0, 0]).unwrap_or(&bytes);
+        let ok = same
+            || RegSetValueExW(key, PCWSTR(value_name.as_ptr()), None, REG_SZ, Some(&bytes)).is_ok();
         let _ = RegCloseKey(key);
-        ok
+        ok.then_some(!same)
     }
 }
 

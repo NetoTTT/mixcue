@@ -323,3 +323,9 @@ msgstr "Tela {} ({} x {}, principal)"
 
 msgid "Disconnected screen"
 msgstr "Tela desconectada"
+
+msgid "Windows reset the device name."
+msgstr "O Windows restaurou o nome do dispositivo."
+
+msgid "Rename again"
+msgstr "Renomear de novo"

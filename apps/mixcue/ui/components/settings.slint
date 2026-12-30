@@ -24,6 +24,7 @@ export component SettingsView inherits Rectangle {
     in property <MicState> mic-state;
     in property <string> mic-name;
     in property <bool> renamable;
+    in property <bool> rename-reverted;
     in property <bool> renaming;
     in property <bool> auto-gain;
     in property <bool> hear-myself;
@@ -154,8 +155,24 @@ export component SettingsView inherits Rectangle {
                             primary: true;
                             clicked => { root.install-mic(); }
                         }
-                        if root.mic-state == MicState.ready && root.renamable: Button {
+                        if root.mic-state == MicState.ready && root.renamable && !root.rename-reverted: Button {
                             text: @tr("Rename device");
+                            enabled: !root.renaming;
+                            clicked => { root.rename-mic(); }
+                        }
+                    }
+                    if root.mic-state == MicState.ready && root.rename-reverted: HorizontalLayout {
+                        spacing: Theme.s3;
+                        Text {
+                            text: @tr("Windows reset the device name.");
+                            color: Theme.muted;
+                            font-size: Theme.type-body;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                        }
+                        Button {
+                            text: @tr("Rename again");
                             enabled: !root.renaming;
                             clicked => { root.rename-mic(); }
                         }

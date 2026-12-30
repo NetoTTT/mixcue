@@ -15,6 +15,7 @@ pub struct Settings {
     pub hear_myself: bool,
     pub monitor_output: Option<String>,
     pub rename_mic_dismissed: bool,
+    pub rename_mic_done: bool,
     pub language: String,
     pub overlay: OverlaySettings,
 }
@@ -31,6 +32,7 @@ impl Default for Settings {
             hear_myself: false,
             monitor_output: None,
             rename_mic_dismissed: false,
+            rename_mic_done: false,
             language: "auto".into(),
             overlay: OverlaySettings::default(),
         }
@@ -100,6 +102,7 @@ mod tests {
             hear_myself: true,
             monitor_output: Some("Headphones".into()),
             rename_mic_dismissed: true,
+            rename_mic_done: true,
             language: "pt".into(),
             overlay: OverlaySettings {
                 enabled: false,

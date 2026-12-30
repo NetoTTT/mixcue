@@ -144,13 +144,14 @@ pub fn release_virtual_mic() {}
 fn rename_capture() -> bool {
     match cable(Flow::Capture) {
         Some(e) if e.driver == RENAMED_DRIVER => true,
-        Some(e) => {
-            let renamed = endpoints::set_interface_name(&e.id, Flow::Capture, RENAMED_DRIVER);
-            if renamed {
+        Some(e) => match endpoints::set_interface_name(&e.id, Flow::Capture, RENAMED_DRIVER) {
+            Some(true) => {
                 audiosrv::restart();
+                true
             }
-            renamed
-        }
+            Some(false) => true,
+            None => false,
+        },
         None => false,
     }
 }

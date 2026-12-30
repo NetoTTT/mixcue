@@ -31,6 +31,7 @@ export component AppWindow inherits Window {
     in property <bool> rename-offer;
     in property <bool> renaming;
     in property <bool> renamable;
+    in property <bool> rename-reverted;
     in property <int> language-index;
     in property <bool> overlay-available;
     in-out property <bool> overlay-enabled;
@@ -198,6 +199,7 @@ export component AppWindow inherits Window {
                         mic-state: root.mic-state;
                         mic-name: root.mic-name;
                         renamable: root.renamable;
+                        rename-reverted: root.rename-reverted;
                         renaming: root.renaming;
                         auto-gain: root.auto-gain;
                         hear-myself: root.hear-myself;

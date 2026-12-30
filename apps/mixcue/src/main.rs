@@ -151,10 +151,15 @@ fn show_mic(ui: &AppWindow, mic: &VirtualMic, level: &Levels) {
         } => {
             ui.set_mic_state(MicState::Ready);
             ui.set_mic_name(source.into());
-            let dismissed = SETTINGS.with(|s| s.borrow().rename_mic_dismissed);
             let renamable = mixcue_platform::virtual_mic_renamable();
+            let (dismissed, done) =
+                SETTINGS.with(|s| (s.borrow().rename_mic_dismissed, s.borrow().rename_mic_done));
+            if cfg!(windows) && !renamable && !done {
+                save_settings(|s| s.rename_mic_done = true);
+            }
             ui.set_renamable(renamable);
-            ui.set_rename_offer(!dismissed && renamable);
+            ui.set_rename_reverted(done && renamable);
+            ui.set_rename_offer(!dismissed && !done && renamable);
             fill_mics(ui, exclude_inputs);
             start_engine(ui, mic, level);
             if let Some(name) = moved_output {
@@ -253,10 +258,12 @@ fn rename_mic(ui: &AppWindow, level: Levels) {
             ui.set_renaming(false);
             match result {
                 Ok(true) => {
+                    save_settings(|s| s.rename_mic_done = true);
                     ENGINE.with(|e| *e.borrow_mut() = None);
                     show_mic(&ui, &mixcue_platform::ensure_virtual_mic(), &level);
                     ui.set_rename_offer(false);
                     ui.set_renamable(false);
+                    ui.set_rename_reverted(false);
                     ui.set_notice(
                         tr("Renamed. Restart Discord or other apps to see the new name.").into(),
                     );
