@@ -53,7 +53,7 @@ MixCue does not `RegisterHotKey` its chords. Registering would consume the keyst
 ## Chord semantics
 
 - A chord is an unordered set of 1-5 key ids. Recording collects every key pressed until all are released, capped at 5.
-- Fire when the pressed set equals the chord set exactly (no extra non-chord keys held). Mouse buttons held but not in the chord are ignored for matching so clicking in a game does not block keyboard chords.
+- Fire when the key just pressed belongs to a chord whose keys are all held and no extra modifier (Ctrl/Shift/Alt/Win) is held. Other held keys and mouse buttons are ignored, so holding W to move in a game does not block F6. Before matching, modifiers the OS reports as released are dropped from the held set, so a missed key-up cannot block chords forever.
 - Key repeat is ignored: a key already in the pressed set does not re-evaluate.
 - Hold: starts on fire, stops on release of any chord key. Toggle and one-shot fire once per completion; the chord must be fully released before it can fire again.
 - Lost key-ups (focus to a secure desktop, sleep) are recovered on `WM_INPUT_DEVICE_CHANGE`, session unlock and power resume by clearing the pressed set.

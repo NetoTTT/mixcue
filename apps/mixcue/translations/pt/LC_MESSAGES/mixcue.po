@@ -308,3 +308,18 @@ msgstr "Compartilha teclas com {} no MixCue."
 
 msgid "Ready to use."
 msgstr "Pronto para usar."
+
+msgid "Listening: keyboard {} / mouse {}"
+msgstr "Escutando: teclado {} / mouse {}"
+
+msgid "No key seen yet. Press any key."
+msgstr "Nenhuma tecla vista ainda. Aperte qualquer tecla."
+
+msgid "Last key seen: {} (in background)"
+msgstr "Última tecla vista: {} (em segundo plano)"
+
+msgid "Last key seen: {}"
+msgstr "Última tecla vista: {}"
+
+msgid "Save hotkey events to hotkeys.log"
+msgstr "Salvar eventos de atalho em hotkeys.log"

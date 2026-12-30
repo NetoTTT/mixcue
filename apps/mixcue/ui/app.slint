@@ -77,6 +77,8 @@ export component AppWindow inherits Window {
     in property <bool> rec-available: true;
     in property <string> stop-all-hotkey;
     in property <string> monitor-hotkey;
+    in property <string> hotkey-diagnostic;
+    in-out property <bool> hotkey-log;
 
     callback default-mic-toggled(bool);
     callback install-mic();
@@ -101,6 +103,7 @@ export component AppWindow inherits Window {
     callback confirm-accepted();
     callback set-hotkey(int);
     callback set-global-hotkey(int);
+    callback hotkey-log-toggled(bool);
     callback rec-confirm();
     callback rec-cancel();
     callback rec-clear();
@@ -204,7 +207,10 @@ export component AppWindow inherits Window {
                         language-index: root.language-index;
                         stop-all-hotkey: root.stop-all-hotkey;
                         monitor-hotkey: root.monitor-hotkey;
+                        hotkey-diagnostic: root.hotkey-diagnostic;
+                        hotkey-log: root.hotkey-log;
                         set-global-hotkey(i) => { root.set-global-hotkey(i); }
+                        hotkey-log-toggled(on) => { root.hotkey-log = on; root.hotkey-log-toggled(on); }
                         close => { root.settings-open = false; }
                         install-mic => { root.install-mic(); }
                         rename-mic => { root.rename-mic(); }
@@ -375,6 +381,7 @@ export component AppWindow inherits Window {
         status: root.rec-status;
         replace: root.rec-replace;
         available: root.rec-available;
+        diagnostic: root.hotkey-diagnostic;
         confirm => { root.rec-confirm(); }
         cancel => { root.rec-cancel(); }
         clear => { root.rec-clear(); }

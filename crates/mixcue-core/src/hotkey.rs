@@ -334,6 +334,22 @@ impl ChordMatcher {
         self.count = 0;
     }
 
+    pub fn forget(
+        &mut self,
+        mut released: impl FnMut(KeyId) -> bool,
+        mut emit: impl FnMut(MatchEvent),
+    ) {
+        let stale: Vec<KeyId> = self
+            .pressed()
+            .iter()
+            .copied()
+            .filter(|k| released(*k))
+            .collect();
+        for k in stale {
+            self.key_up(k, &mut emit);
+        }
+    }
+
     pub fn reset(&mut self) {
         self.reset_with(|_| {});
     }
@@ -348,11 +364,9 @@ impl ChordMatcher {
         self.pressed[self.count] = key;
         self.count += 1;
         let pressed = &self.pressed[..self.count];
-        if let Some(b) = self
-            .bindings
-            .iter_mut()
-            .find(|b| !b.latched && exact(&b.chord, pressed))
-        {
+        if let Some(b) = self.bindings.iter_mut().find(|b| {
+            !b.latched && b.chord.keys().iter().any(|c| c.covers(key)) && exact(&b.chord, pressed)
+        }) {
             b.fired = true;
             b.latched = true;
             emit(MatchEvent::Pressed(b.id));
@@ -396,7 +410,7 @@ fn exact(chord: &Chord, pressed: &[KeyId]) -> bool {
         let covered = keys.iter().any(|c| c.covers(*p));
         if covered {
             relevant += 1;
-        } else if !p.is_mouse() {
+        } else if p.is_modifier() {
             return false;
         }
     }
@@ -636,11 +650,43 @@ mod tests {
     }
 
     #[test]
-    fn extra_key_cancels() {
+    fn extra_modifier_cancels() {
         let mut m = matcher(&[("Ctrl+F1", 1)]);
-        let e = run(&mut m, &[("LCtrl", true), ("A", true), ("F1", true)]);
+        let e = run(&mut m, &[("LCtrl", true), ("LShift", true), ("F1", true)]);
         assert!(e.is_empty());
-        let e = run(&mut m, &[("A", false), ("F1", false), ("F1", true)]);
+        let e = run(&mut m, &[("LShift", false), ("F1", false), ("F1", true)]);
+        assert_eq!(e, vec![Pressed(1)]);
+    }
+
+    #[test]
+    fn held_movement_keys_do_not_block() {
+        let mut m = matcher(&[("F6", 1), ("Ctrl+F1", 2)]);
+        let e = run(
+            &mut m,
+            &[("W", true), ("A", true), ("F6", true), ("F6", false)],
+        );
+        assert_eq!(e, vec![Pressed(1), Released(1)]);
+        let e = run(&mut m, &[("LCtrl", true), ("F1", true)]);
+        assert_eq!(e, vec![Pressed(2)]);
+    }
+
+    #[test]
+    fn unrelated_key_does_not_fire_a_held_chord() {
+        let mut m = matcher(&[("A+B", 1)]);
+        let e = run(
+            &mut m,
+            &[("A", true), ("B", true), ("B", false), ("C", true)],
+        );
+        assert_eq!(e, vec![Pressed(1), Released(1)]);
+    }
+
+    #[test]
+    fn forget_drops_stale_keys() {
+        let mut m = matcher(&[("F6", 1)]);
+        let e = run(&mut m, &[("LCtrl", true), ("F6", true)]);
+        assert!(e.is_empty());
+        m.forget(|k| k == KeyId::LCTRL, |_| {});
+        let e = run(&mut m, &[("F6", false), ("F6", true)]);
         assert_eq!(e, vec![Pressed(1)]);
     }
 

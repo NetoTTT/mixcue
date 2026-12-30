@@ -2,7 +2,7 @@ use crate::i18n::{tr, trf};
 use crate::{library, AppWindow, Typing};
 use mixcue_core::TriggerMode;
 use mixcue_platform::hotkeys::{
-    self as platform, Chord, Conflict, HotkeyBackend, HotkeyEvent, KeyId, Unavailable,
+    self as platform, diag, Chord, Conflict, HotkeyBackend, HotkeyEvent, KeyId, Unavailable,
 };
 use slint::ComponentHandle;
 use std::cell::{Cell, RefCell};
@@ -41,6 +41,8 @@ thread_local! {
     static REC: RefCell<Option<Recorder>> = const { RefCell::new(None) };
     static TYPING: Cell<bool> = const { Cell::new(false) };
     static HOLDING: RefCell<HashSet<i32>> = RefCell::new(HashSet::new());
+    static WATCHING: Cell<bool> = const { Cell::new(false) };
+    static DIAG: slint::Timer = slint::Timer::default();
 }
 
 pub fn label(stored: &str) -> String {
@@ -134,6 +136,25 @@ pub fn setup(ui: &AppWindow) {
     rebind();
     show_globals(ui);
     report_taken(ui);
+    let log = crate::SETTINGS.with(|s| s.borrow().hotkeys.log);
+    ui.set_hotkey_log(log);
+    set_log(log);
+    ui.on_hotkey_log_toggled(|on| {
+        crate::save_settings(|s| s.hotkeys.log = on);
+        set_log(on);
+    });
+    let weak = ui.as_weak();
+    DIAG.with(|t| {
+        t.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(250),
+            move || {
+                if let Some(ui) = weak.upgrade() {
+                    refresh_diagnostic(&ui);
+                }
+            },
+        )
+    });
 
     ui.global::<Typing>()
         .on_changed(|on| TYPING.with(|t| t.set(on)));
@@ -183,7 +204,54 @@ pub fn setup(ui: &AppWindow) {
 }
 
 pub fn shutdown() {
+    DIAG.with(|t| t.stop());
     BACKEND.with(|b| b.borrow_mut().take());
+}
+
+fn set_log(on: bool) {
+    let path = on
+        .then(mixcue_core::settings::dir)
+        .flatten()
+        .map(|d| d.join("hotkeys.log"));
+    if let Some(dir) = path.as_ref().and_then(|p| p.parent()) {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    diag::set_log(path);
+}
+
+fn refresh_diagnostic(ui: &AppWindow) {
+    let visible = ui.get_settings_open() || ui.get_rec_open();
+    if WATCHING.with(|w| w.replace(visible)) != visible {
+        diag::watch(visible);
+    }
+    if !visible {
+        return;
+    }
+    let text = if UNAVAILABLE.with(Cell::get) {
+        tr("Global hotkeys are not available on this system.")
+    } else {
+        diagnostic_text(diag::status())
+    };
+    if ui.get_hotkey_diagnostic() != text.as_str() {
+        ui.set_hotkey_diagnostic(text.into());
+    }
+}
+
+fn diagnostic_text(s: diag::Status) -> String {
+    let mark = |on: bool| if on { "✓" } else { "✗" };
+    let listening = trf(
+        "Listening: keyboard {} / mouse {}",
+        &[mark(s.keyboard), mark(s.mouse)],
+    );
+    let last = match s.last {
+        None => tr("No key seen yet. Press any key."),
+        Some(k) if k.background => trf(
+            "Last key seen: {} (in background)",
+            &[&platform::key_label(k.key)],
+        ),
+        Some(k) => trf("Last key seen: {}", &[&platform::key_label(k.key)]),
+    };
+    format!("{listening}\n{last}")
 }
 
 fn report_taken(ui: &AppWindow) {

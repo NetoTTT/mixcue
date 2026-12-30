@@ -23,6 +23,7 @@ pub struct Settings {
 pub struct GlobalHotkeys {
     pub stop_all: Option<String>,
     pub toggle_monitor: Option<String>,
+    pub log: bool,
 }
 
 impl Default for Settings {
@@ -110,6 +111,7 @@ mod tests {
             hotkeys: GlobalHotkeys {
                 stop_all: Some("Ctrl+Shift+Backspace".into()),
                 toggle_monitor: None,
+                log: true,
             },
         };
         assert_eq!(Settings::parse(&s.to_text()), s);

@@ -1,5 +1,5 @@
 use crate::hotkeys::{
-    Chord, Conflict, HotkeyBackend, HotkeyEvent, KeyId, Sink, Unavailable, WIN_ANY,
+    diag, Chord, Conflict, HotkeyBackend, HotkeyEvent, KeyId, Sink, Unavailable, WIN_ANY,
 };
 use mixcue_core::hotkey::ChordMatcher;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,8 +12,8 @@ use windows::Win32::System::RemoteDesktop::{
     WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyNameTextW, MapVirtualKeyW, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS,
-    MAPVK_VSC_TO_VK_EX, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
+    GetAsyncKeyState, GetKeyNameTextW, MapVirtualKeyW, RegisterHotKey, UnregisterHotKey,
+    HOT_KEY_MODIFIERS, MAPVK_VSC_TO_VK_EX, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
 };
 use windows::Win32::UI::Input::{
     GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
@@ -180,12 +180,16 @@ impl State {
         let active = self.recording || (!self.paused && !self.matcher.is_empty());
         let keyboard = active;
         let mouse = active && (self.recording || self.matcher.uses_mouse());
+        if keyboard == self.keyboard && mouse == self.mouse {
+            return;
+        }
         if keyboard != self.keyboard {
             self.keyboard = register(self.hwnd, 6, keyboard) && keyboard;
         }
         if mouse != self.mouse {
             self.mouse = register(self.hwnd, 2, mouse) && mouse;
         }
+        diag::devices(self.keyboard, self.mouse);
     }
 }
 
@@ -200,7 +204,28 @@ fn register(hwnd: HWND, usage: u16, on: bool) -> bool {
         },
         hwndTarget: if on { hwnd } else { HWND::default() },
     };
-    unsafe { RegisterRawInputDevices(&[dev], size_of::<RAWINPUTDEVICE>() as u32).is_ok() }
+    let result = unsafe { RegisterRawInputDevices(&[dev], size_of::<RAWINPUTDEVICE>() as u32) };
+    if let Err(e) = &result {
+        diag::note(&format!(
+            "RegisterRawInputDevices usage={usage} on={on} failed: {e}"
+        ));
+    }
+    result.is_ok()
+}
+
+fn released(key: KeyId) -> bool {
+    let vk = match key {
+        KeyId::LCTRL => 0xA2,
+        KeyId::RCTRL => 0xA3,
+        KeyId::LSHIFT => 0xA0,
+        KeyId::RSHIFT => 0xA1,
+        KeyId::LALT => 0xA4,
+        KeyId::RALT => 0xA5,
+        KeyId::LWIN => 0x5B,
+        KeyId::RWIN => 0x5C,
+        _ => return false,
+    };
+    unsafe { GetAsyncKeyState(vk) as u16 & 0x8000 == 0 }
 }
 
 fn run(hwnd: HWND, rx: Receiver<Cmd>, sink: Sink) {
@@ -214,16 +239,19 @@ fn run(hwnd: HWND, rx: Receiver<Cmd>, sink: Sink) {
     };
     let session = unsafe { WTSRegisterSessionNotification(hwnd, 0).is_ok() };
     let emit = |e: mixcue_core::hotkey::MatchEvent| {
-        sink(match e {
+        let e = match e {
             mixcue_core::hotkey::MatchEvent::Pressed(id) => HotkeyEvent::Pressed(id),
             mixcue_core::hotkey::MatchEvent::Released(id) => HotkeyEvent::Released(id),
-        })
+        };
+        diag::event(e);
+        sink(e)
     };
     let mut msg = MSG::default();
     'outer: while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
         match msg.message {
             WM_INPUT => {
                 if let Some((key, down)) = read_input(msg.lParam) {
+                    diag::key(key, down, st.matcher.pressed());
                     if st.recording {
                         if !matches!(key.mouse_button(), Some(1 | 2)) {
                             sink(if down {
@@ -234,6 +262,7 @@ fn run(hwnd: HWND, rx: Receiver<Cmd>, sink: Sink) {
                         }
                     } else if !st.paused {
                         if down {
+                            st.matcher.forget(|k| k != key && released(k), emit);
                             st.matcher.key_down(key, emit);
                         } else {
                             st.matcher.key_up(key, emit);

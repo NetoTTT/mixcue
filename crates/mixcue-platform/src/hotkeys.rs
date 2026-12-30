@@ -64,6 +64,124 @@ pub fn probe(chord: &Chord) -> Vec<Conflict> {
     out
 }
 
+pub mod diag {
+    use super::{HotkeyEvent, KeyId};
+    use std::io::Write;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::Mutex;
+
+    const LOG_LIMIT: u64 = 256 * 1024;
+    const SEEN: u32 = 1 << 31;
+    const BACKGROUND: u32 = 1 << 30;
+    const UP: u32 = 1 << 29;
+
+    static WATCHING: AtomicBool = AtomicBool::new(false);
+    static KEYBOARD: AtomicBool = AtomicBool::new(false);
+    static MOUSE: AtomicBool = AtomicBool::new(false);
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    static LOG: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct LastKey {
+        pub key: KeyId,
+        pub down: bool,
+        pub background: bool,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Status {
+        pub keyboard: bool,
+        pub mouse: bool,
+        pub last: Option<LastKey>,
+    }
+
+    pub fn watch(on: bool) {
+        WATCHING.store(on, Ordering::Relaxed);
+        if on {
+            LAST.store(0, Ordering::Relaxed);
+        }
+    }
+
+    pub fn status() -> Status {
+        let last = LAST.load(Ordering::Relaxed);
+        Status {
+            keyboard: KEYBOARD.load(Ordering::Relaxed),
+            mouse: MOUSE.load(Ordering::Relaxed),
+            last: (last & SEEN != 0).then_some(LastKey {
+                key: KeyId(last as u16),
+                down: last & UP == 0,
+                background: last & BACKGROUND != 0,
+            }),
+        }
+    }
+
+    pub fn set_log(path: Option<PathBuf>) {
+        *LOG.lock().unwrap_or_else(|e| e.into_inner()) = path;
+    }
+
+    pub(crate) fn devices(keyboard: bool, mouse: bool) {
+        KEYBOARD.store(keyboard, Ordering::Relaxed);
+        MOUSE.store(mouse, Ordering::Relaxed);
+        log(&format!("listening keyboard={keyboard} mouse={mouse}"));
+    }
+
+    pub(crate) fn key(key: KeyId, down: bool, pressed: &[KeyId]) {
+        if WATCHING.load(Ordering::Relaxed) && (down || !key.is_mouse()) {
+            let background = !crate::imp::hotkeys::app_is_foreground();
+            let mut v = SEEN | key.0 as u32;
+            if background {
+                v |= BACKGROUND;
+            }
+            if !down {
+                v |= UP;
+            }
+            LAST.store(v, Ordering::Relaxed);
+        }
+        if logging() {
+            let held: Vec<String> = pressed.iter().map(|k| k.to_string()).collect();
+            log(&format!(
+                "{} {key} held=[{}]",
+                if down { "down" } else { "up" },
+                held.join(",")
+            ));
+        }
+    }
+
+    pub(crate) fn event(e: HotkeyEvent) {
+        if logging() {
+            log(&format!("{e:?}"));
+        }
+    }
+
+    pub fn note(text: &str) {
+        log(text);
+    }
+
+    fn logging() -> bool {
+        LOG.lock().map(|l| l.is_some()).unwrap_or(false)
+    }
+
+    fn log(line: &str) {
+        let Ok(guard) = LOG.lock() else { return };
+        let Some(path) = guard.as_ref() else { return };
+        if std::fs::metadata(path).is_ok_and(|m| m.len() > LOG_LIMIT) {
+            let _ = std::fs::rename(path, path.with_extension("log.1"));
+        }
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(f, "{secs:.3} {line}");
+        }
+    }
+}
+
 pub(crate) const WIN_ANY: &str = "Win+*";
 
 pub fn key_label(key: KeyId) -> String {

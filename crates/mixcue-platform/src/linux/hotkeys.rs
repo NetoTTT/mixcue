@@ -144,10 +144,12 @@ fn run(conn: &RustConnection, root: u32, rx: Receiver<Cmd>, sink: Sink) {
     let (mut paused, mut recording) = (false, false);
     let (mut keyboard, mut mouse) = (false, false);
     let emit = |e: MatchEvent| {
-        sink(match e {
+        let e = match e {
             MatchEvent::Pressed(id) => HotkeyEvent::Pressed(id),
             MatchEvent::Released(id) => HotkeyEvent::Released(id),
-        })
+        };
+        crate::hotkeys::diag::event(e);
+        sink(e)
     };
     while let Ok(event) = conn.wait_for_event() {
         let input = match event {
@@ -181,6 +183,7 @@ fn run(conn: &RustConnection, root: u32, rx: Receiver<Cmd>, sink: Sink) {
                 if want != (keyboard, mouse) {
                     (keyboard, mouse) = want;
                     select(conn, root, keyboard, mouse);
+                    crate::hotkeys::diag::devices(keyboard, mouse);
                 }
                 None
             }
@@ -189,6 +192,7 @@ fn run(conn: &RustConnection, root: u32, rx: Receiver<Cmd>, sink: Sink) {
         let Some((key, down)) = input else {
             continue;
         };
+        crate::hotkeys::diag::key(key, down, matcher.pressed());
         if recording {
             if !matches!(key.mouse_button(), Some(1 | 2)) {
                 sink(if down {

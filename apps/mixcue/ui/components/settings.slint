@@ -55,7 +55,10 @@ export component SettingsView inherits Rectangle {
     in property <int> language-index;
     in property <string> stop-all-hotkey;
     in property <string> monitor-hotkey;
+    in property <string> hotkey-diagnostic;
+    in property <bool> hotkey-log;
     callback set-global-hotkey(int);
+    callback hotkey-log-toggled(bool);
     callback close();
     callback auto-gain-toggled(bool);
     callback hear-myself-toggled(bool);
@@ -180,6 +183,18 @@ export component SettingsView inherits Rectangle {
                         label: @tr("Turn Hear myself on or off");
                         keys: root.monitor-hotkey;
                         clicked => { root.set-global-hotkey(1); }
+                    }
+                    Text {
+                        text: root.hotkey-diagnostic;
+                        color: Theme.muted;
+                        font-family: Theme.mono;
+                        font-size: Theme.type-caption;
+                        wrap: word-wrap;
+                    }
+                    Toggle {
+                        label: @tr("Save hotkey events to hotkeys.log");
+                        checked: root.hotkey-log;
+                        toggled(on) => { root.hotkey-log-toggled(on); }
                     }
                 }
                 Section {
