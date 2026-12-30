@@ -88,7 +88,7 @@ pub fn start(sink: Sink) -> Result<Box<dyn HotkeyBackend>, Unavailable> {
     let fail = |e: &dyn std::fmt::Display| Unavailable::Failed(e.to_string());
     let (conn, screen) = RustConnection::connect(None).map_err(|e| fail(&e))?;
     let root = conn.setup().roots[screen].root;
-    conn.xinput_xi_query_version(2, 0)
+    conn.xinput_xi_query_version(2, 1)
         .map_err(|e| fail(&e))?
         .reply()
         .map_err(|e| fail(&e))?;

@@ -330,7 +330,6 @@ fn start_clip(ui: &AppWindow, id: i32, clip: Arc<[f32]>) {
     ensure_poll(ui);
 }
 
-/// `hold`: started by a held hotkey; skipped if the key is released before the file is decoded.
 fn play(ui: &AppWindow, id: i32, hold: bool) {
     let Some(rate) = engine_rate() else {
         ui.set_notice(tr("Sounds can only play while the audio is running.").into());

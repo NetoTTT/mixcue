@@ -203,7 +203,6 @@ fn report_taken(ui: &AppWindow) {
     }
 }
 
-/// True while a hold started by a hotkey is still held, so a late decode may still start it.
 pub fn still_held(id: i32) -> bool {
     HOLDING.with(|h| h.borrow().contains(&id))
 }
@@ -279,7 +278,9 @@ fn open(ui: &AppWindow, target: Target) {
             replace: None,
         })
     });
-    HOLDING.with(|h| h.borrow_mut().clear());
+    for id in HOLDING.with(|h| std::mem::take(&mut *h.borrow_mut())) {
+        crate::stop_sound(ui, id);
+    }
     ui.set_rec_title(title.into());
     ui.set_rec_available(!UNAVAILABLE.with(Cell::get));
     ui.set_rec_open(true);

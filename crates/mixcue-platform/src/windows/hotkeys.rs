@@ -54,7 +54,6 @@ pub const KNOWN: &[(&str, Conflict)] = &[
 ];
 
 const WM_WAKE: u32 = WM_APP + 1;
-const WTS_SESSION_UNLOCK: usize = 8;
 
 static LOST_KEYS: AtomicBool = AtomicBool::new(false);
 
@@ -131,7 +130,7 @@ pub fn start(sink: Sink) -> Result<Box<dyn HotkeyBackend>, Unavailable> {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if msg == WM_WTSSESSION_CHANGE && wp.0 == WTS_SESSION_UNLOCK {
+    if msg == WM_WTSSESSION_CHANGE {
         LOST_KEYS.store(true, Ordering::Relaxed);
         let _ = PostMessageW(Some(hwnd), WM_WAKE, WPARAM(0), LPARAM(0));
     }

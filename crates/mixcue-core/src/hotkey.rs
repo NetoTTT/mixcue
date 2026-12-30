@@ -50,7 +50,6 @@ impl KeyId {
         self.0 & 0xFF00 == GENERIC
     }
 
-    /// Scan code and E0 flag, for keyboard keys other than generic modifiers.
     pub fn scan_code(self) -> Option<(u8, bool)> {
         match self.0 & 0xFF00 {
             0 => Some((self.0 as u8, false)),
@@ -73,7 +72,6 @@ impl KeyId {
         self.modifier().is_some()
     }
 
-    /// True when a pressed key satisfies this chord key.
     pub fn covers(self, pressed: KeyId) -> bool {
         self == pressed || (self.is_generic() && pressed.modifier() == Some(self))
     }
@@ -97,7 +95,6 @@ impl KeyId {
         })
     }
 
-    /// Plain typing keys (letters, digits, punctuation, space) that would also type text.
     pub fn is_typing_key(self) -> bool {
         matches!(self.0, 0x02..=0x0D | 0x10..=0x1B | 0x1E..=0x29 | 0x2B..=0x35 | 0x39)
     }
@@ -178,7 +175,6 @@ impl Chord {
         self.keys().iter().any(|k| k.is_mouse())
     }
 
-    /// Modifiers plus exactly one other keyboard key: the shape the OS hotkey APIs accept.
     pub fn split_modifiers(&self) -> Option<([KeyId; 4], usize, KeyId)> {
         let mut mods = [KeyId(0); 4];
         let mut n = 0;
@@ -197,13 +193,10 @@ impl Chord {
         main.map(|m| (mods, n, m))
     }
 
-    /// A bare typing key with no modifier, which fires while the user types.
     pub fn is_plain_typing(&self) -> bool {
         self.keys().iter().all(|k| k.is_typing_key())
     }
 
-    /// True when every key of `self` can be held while `other` is held, so `self` fires
-    /// on the way to completing `other` (generic modifiers taken into account).
     pub fn is_subset_of(&self, other: &Chord) -> bool {
         self.len < other.len
             && self
@@ -212,7 +205,6 @@ impl Chord {
                 .all(|a| other.keys().iter().any(|b| a.covers(*b) || b.covers(*a)))
     }
 
-    /// Same keys once generic and sided modifiers are considered equal.
     pub fn overlaps(&self, other: &Chord) -> bool {
         self.len == other.len
             && self
@@ -221,7 +213,6 @@ impl Chord {
                 .all(|a| other.keys().iter().any(|b| a.covers(*b) || b.covers(*a)))
     }
 
-    /// Whether this chord matches a shortcut pattern, where generic modifiers in either accept any side.
     pub fn matches_pattern(&self, pattern: &Chord) -> bool {
         self.overlaps(pattern)
     }
@@ -291,7 +282,6 @@ struct Binding {
     latched: bool,
 }
 
-/// Tracks held keys and turns them into binding presses and releases. Allocation free per event.
 #[derive(Debug, Default)]
 pub struct ChordMatcher {
     bindings: Vec<Binding>,
@@ -333,7 +323,6 @@ impl ChordMatcher {
         &self.pressed[..self.count]
     }
 
-    /// Forgets held keys, for lost key-ups (lock, sleep, device change). Active holds are released.
     pub fn reset_with(&mut self, mut emit: impl FnMut(MatchEvent)) {
         for b in &mut self.bindings {
             b.latched = false;

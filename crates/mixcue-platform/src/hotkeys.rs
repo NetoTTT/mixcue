@@ -10,13 +10,9 @@ pub enum HotkeyEvent {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Conflict {
-    /// Another running app registered this exact shortcut with the OS.
     Registered,
-    /// Reserved by the operating system or desktop.
     System(&'static str),
-    /// Default shortcut of a popular app that listens without registering it.
     App(&'static str),
-    /// A bare typing key: it fires while the user types.
     Typing,
 }
 
@@ -28,7 +24,6 @@ impl Conflict {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unavailable {
-    /// Wayland without the GlobalShortcuts portal.
     Wayland,
     Failed(String),
 }
@@ -37,18 +32,14 @@ pub type Sink = Box<dyn Fn(HotkeyEvent) + Send + 'static>;
 
 pub trait HotkeyBackend: Send {
     fn set_bindings(&mut self, bindings: Vec<(Chord, u32)>);
-    /// Paused: no matching and no input registration at all.
     fn set_paused(&mut self, paused: bool);
-    /// Recording: raw key downs and ups go to the sink instead of the matcher.
     fn set_recording(&mut self, recording: bool);
 }
 
-/// Starts the input thread. It stops when the returned backend is dropped.
 pub fn start(sink: Sink) -> Result<Box<dyn HotkeyBackend>, Unavailable> {
     crate::imp::hotkeys::start(sink)
 }
 
-/// Everything known about who else uses `chord`, most severe first.
 pub fn probe(chord: &Chord) -> Vec<Conflict> {
     let mut out = Vec::new();
     if crate::imp::hotkeys::registered_elsewhere(chord) {
@@ -75,7 +66,6 @@ pub fn probe(chord: &Chord) -> Vec<Conflict> {
 
 pub(crate) const WIN_ANY: &str = "Win+*";
 
-/// Key name in the current keyboard layout, for display only.
 pub fn key_label(key: KeyId) -> String {
     if let Some(b) = key.mouse_button() {
         return format!("Mouse {b}");
@@ -83,7 +73,6 @@ pub fn key_label(key: KeyId) -> String {
     crate::imp::hotkeys::layout_name(key).unwrap_or_else(|| key.to_string())
 }
 
-/// True when one of MixCue's own windows has the keyboard focus.
 pub fn app_is_foreground() -> bool {
     crate::imp::hotkeys::app_is_foreground()
 }
