@@ -2544,6 +2544,7 @@ version = "0.1.0"
 dependencies = [
  "mixcue-core",
  "mixcue-platform",
+ "resvg",
  "rfd",
  "slint",
  "slint-build",
@@ -2571,6 +2572,7 @@ dependencies = [
  "ureq",
  "windows",
  "windows-core",
+ "x11rb",
  "zip",
 ]
 

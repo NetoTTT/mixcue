@@ -2,6 +2,7 @@
 
 mod i18n;
 mod library;
+mod overlay;
 
 slint::include_modules!();
 
@@ -9,6 +10,9 @@ use i18n::tr;
 use mixcue_core::decode::{self, DecodeError};
 use mixcue_core::engine::{self, Command, Engine};
 use mixcue_core::gain::{self, QuietWatch};
+use mixcue_core::overlay::{
+    OverlayMode, OverlaySettings, MAX_OPACITY, MAX_SIZE, MIN_OPACITY, MIN_SIZE,
+};
 use mixcue_core::Settings;
 use mixcue_platform::{InstallError, InstallStep, VirtualMic};
 use slint::{Model, ModelRc, SharedString, VecModel};
@@ -292,6 +296,47 @@ fn playback_blocks() -> u64 {
     })
 }
 
+fn any_playing() -> bool {
+    ENGINE.with(|e| {
+        e.borrow()
+            .as_ref()
+            .is_some_and(|e| e.playback.any_playing())
+    })
+}
+
+fn to_slider(v: u32, min: u32, max: u32) -> f32 {
+    (v.clamp(min, max) - min) as f32 / (max - min) as f32
+}
+
+fn from_slider(v: f32, min: u32, max: u32) -> u32 {
+    min + (v.clamp(0.0, 1.0) * (max - min) as f32).round() as u32
+}
+
+fn show_overlay_settings(ui: &AppWindow, o: &OverlaySettings) {
+    ui.set_overlay_enabled(o.enabled);
+    ui.set_overlay_mode(match o.mode {
+        OverlayMode::Always => 0,
+        OverlayMode::WhilePlaying => 1,
+    });
+    ui.set_overlay_size(to_slider(o.size(), MIN_SIZE, MAX_SIZE));
+    ui.set_overlay_size_text(format!("{} px", o.size()).into());
+    ui.set_overlay_opacity(to_slider(o.opacity(), MIN_OPACITY, MAX_OPACITY));
+    ui.set_overlay_opacity_text(format!("{}%", o.opacity()).into());
+}
+
+fn change_overlay(ui: &AppWindow, save: bool, f: impl FnOnce(&mut OverlaySettings)) {
+    let o = SETTINGS.with(|s| {
+        let mut s = s.borrow_mut();
+        f(&mut s.overlay);
+        if save {
+            let _ = s.save();
+        }
+        s.overlay.clone()
+    });
+    show_overlay_settings(ui, &o);
+    overlay::set_settings(o);
+}
+
 fn set_row(model: &VecModel<SoundItem>, id: i32, f: impl FnOnce(&mut SoundItem)) {
     if let Some(i) = model.iter().position(|s| s.id == id) {
         let mut s = model.row_data(i).unwrap();
@@ -321,6 +366,7 @@ fn start_clip(ui: &AppWindow, id: i32, clip: Arc<[f32]>) {
             return;
         }
         STARTED.with(|s| s.borrow_mut().insert(id, blocks));
+        overlay::poke(true);
         set_row(model, id, |s| {
             s.playing = true;
             s.progress = 0.0;
@@ -340,6 +386,7 @@ fn ensure_poll(ui: &AppWindow) {
                     if let Some(ui) = weak.upgrade() {
                         with_sounds(&ui, poll_playback);
                     }
+                    overlay::poke(false);
                 },
             );
         }
@@ -357,6 +404,7 @@ fn playing_ids() -> Vec<i32> {
 
 fn stop_sound(ui: &AppWindow, id: i32) {
     send(Command::Stop(id as usize));
+    overlay::poke(false);
     with_sounds(ui, |m| {
         set_row(m, id, |s| {
             s.playing = false;
@@ -442,6 +490,72 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_hear_myself(s.hear_myself);
     });
     show_mic(&ui, &mixcue_platform::ensure_virtual_mic(), &level);
+    ui.set_overlay_available(overlay::available());
+    let overlay_settings = SETTINGS.with(|s| s.borrow().overlay.clone());
+    show_overlay_settings(&ui, &overlay_settings);
+    overlay::init(overlay_settings, ui.window().scale_factor(), any_playing);
+    let overlay_save = Rc::new(slint::Timer::default());
+    let weak = ui.as_weak();
+    ui.on_overlay_enabled_toggled(move |on| {
+        let Some(ui) = weak.upgrade() else { return };
+        if !on {
+            overlay::set_adjusting(false);
+            ui.set_overlay_adjusting(false);
+        }
+        change_overlay(&ui, true, |o| o.enabled = on);
+    });
+    let weak = ui.as_weak();
+    ui.on_overlay_mode_selected(move |i| {
+        let Some(ui) = weak.upgrade() else { return };
+        change_overlay(&ui, true, |o| {
+            o.mode = if i == 0 {
+                OverlayMode::Always
+            } else {
+                OverlayMode::WhilePlaying
+            }
+        });
+    });
+    let weak = ui.as_weak();
+    let t = overlay_save.clone();
+    ui.on_overlay_size_changed(move |v| {
+        let Some(ui) = weak.upgrade() else { return };
+        change_overlay(&ui, false, |o| o.size = from_slider(v, MIN_SIZE, MAX_SIZE));
+        t.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_millis(500),
+            || save_settings(|_| {}),
+        );
+    });
+    let weak = ui.as_weak();
+    let t = overlay_save.clone();
+    ui.on_overlay_opacity_changed(move |v| {
+        let Some(ui) = weak.upgrade() else { return };
+        change_overlay(&ui, false, |o| {
+            o.opacity = from_slider(v, MIN_OPACITY, MAX_OPACITY)
+        });
+        t.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_millis(500),
+            || save_settings(|_| {}),
+        );
+    });
+    let weak = ui.as_weak();
+    ui.on_overlay_adjust(move |on| {
+        let Some(ui) = weak.upgrade() else { return };
+        ui.set_overlay_adjusting(on);
+        if let Some(pos) = overlay::set_adjusting(on) {
+            change_overlay(&ui, true, |o| o.position = Some(pos));
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_overlay_corner(move |i| {
+        let Some(ui) = weak.upgrade() else { return };
+        overlay::set_adjusting(false);
+        ui.set_overlay_adjusting(false);
+        if let Some(pos) = overlay::corner_position(i) {
+            change_overlay(&ui, true, |o| o.position = Some(pos));
+        }
+    });
 
     let weak = ui.as_weak();
     let l = level.clone();
@@ -572,6 +686,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let weak = ui.as_weak();
     ui.on_stop_all(move || {
         send(Command::StopAll);
+        overlay::poke(false);
         let Some(ui) = weak.upgrade() else { return };
         with_sounds(&ui, |model| {
             for i in 0..model.row_count() {

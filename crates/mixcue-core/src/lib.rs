@@ -6,6 +6,7 @@ pub mod gain;
 pub mod i18n;
 pub mod library;
 pub mod mixer;
+pub mod overlay;
 pub mod settings;
 
 pub use config::{Config, Sound, TriggerMode};

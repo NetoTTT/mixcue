@@ -32,6 +32,14 @@ export component AppWindow inherits Window {
     in property <bool> renaming;
     in property <bool> renamable;
     in property <int> language-index;
+    in property <bool> overlay-available;
+    in-out property <bool> overlay-enabled;
+    in-out property <int> overlay-mode;
+    in-out property <float> overlay-size;
+    in property <string> overlay-size-text;
+    in-out property <float> overlay-opacity;
+    in property <string> overlay-opacity-text;
+    in-out property <bool> overlay-adjusting;
     in-out property <bool> settings-open;
     in-out property <bool> default-mic;
 
@@ -100,6 +108,12 @@ export component AppWindow inherits Window {
     callback output-selected(int);
     callback auto-gain-toggled(bool);
     callback language-selected(int);
+    callback overlay-enabled-toggled(bool);
+    callback overlay-mode-selected(int);
+    callback overlay-size-changed(float);
+    callback overlay-opacity-changed(float);
+    callback overlay-adjust(bool);
+    callback overlay-corner(int);
 
     forward-focus: keys;
     keys := FocusScope {
@@ -188,7 +202,21 @@ export component AppWindow inherits Window {
                         output-index: root.output-index;
                         default-mic: root.default-mic;
                         language-index: root.language-index;
+                        overlay-available: root.overlay-available;
+                        overlay-enabled: root.overlay-enabled;
+                        overlay-mode: root.overlay-mode;
+                        overlay-size: root.overlay-size;
+                        overlay-size-text: root.overlay-size-text;
+                        overlay-opacity: root.overlay-opacity;
+                        overlay-opacity-text: root.overlay-opacity-text;
+                        overlay-adjusting: root.overlay-adjusting;
                         close => { root.settings-open = false; }
+                        overlay-enabled-toggled(on) => { root.overlay-enabled = on; root.overlay-enabled-toggled(on); }
+                        overlay-mode-selected(i) => { root.overlay-mode = i; root.overlay-mode-selected(i); }
+                        overlay-size-changed(v) => { root.overlay-size = v; root.overlay-size-changed(v); }
+                        overlay-opacity-changed(v) => { root.overlay-opacity = v; root.overlay-opacity-changed(v); }
+                        overlay-adjust(on) => { root.overlay-adjusting = on; root.overlay-adjust(on); }
+                        overlay-corner(i) => { root.overlay-corner(i); }
                         install-mic => { root.install-mic(); }
                         rename-mic => { root.rename-mic(); }
                         auto-gain-toggled(on) => { root.auto-gain = on; root.auto-gain-toggled(on); }

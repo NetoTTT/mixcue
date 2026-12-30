@@ -1,6 +1,7 @@
 mod audiosrv;
 mod elevate;
 mod endpoints;
+pub mod overlay;
 mod vbcable;
 
 use crate::{InstallError, InstallStep, Vendor, VirtualMic};

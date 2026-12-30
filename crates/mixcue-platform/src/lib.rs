@@ -129,3 +129,41 @@ pub fn microphone_names(exclude: &[String]) -> Vec<String> {
     v.dedup();
     v
 }
+
+/// False where a click-through overlay cannot be shown, such as a Wayland session.
+pub fn overlay_available() -> bool {
+    imp::overlay::available()
+}
+
+/// Always-on-top, click-through, non-activating window showing a premultiplied BGRA square.
+pub struct Overlay(imp::overlay::Overlay);
+
+impl Overlay {
+    pub fn new() -> Option<Overlay> {
+        imp::overlay::Overlay::new().map(Overlay)
+    }
+
+    /// Shows `bgra` (`size` x `size`, premultiplied) with its top-left corner at `pos`.
+    /// While interactive, the position the user dragged it to is kept.
+    pub fn update(&mut self, size: u32, bgra: &[u8], pos: (i32, i32), alpha: u8) {
+        self.0.update(size, bgra, pos, alpha)
+    }
+
+    pub fn hide(&mut self) {
+        self.0.hide()
+    }
+
+    /// Interactive: takes the mouse so it can be dragged. Otherwise clicks pass through.
+    pub fn set_interactive(&mut self, on: bool) {
+        self.0.set_interactive(on)
+    }
+
+    pub fn position(&self) -> Option<(i32, i32)> {
+        self.0.position()
+    }
+
+    /// Usable area of each monitor as `(x, y, width, height)`.
+    pub fn work_areas(&self) -> Vec<(i32, i32, i32, i32)> {
+        self.0.work_areas()
+    }
+}

@@ -260,3 +260,51 @@ msgstr "Excluir a lista {}? Os sons continuam no MixCue."
 
 msgid "Playback mode. Click to change."
 msgstr "Modo de reprodução. Clique para trocar."
+
+msgid "OVERLAY"
+msgstr "OVERLAY"
+
+msgid "The overlay is not available in this session (Wayland)."
+msgstr "O overlay não está disponível nesta sessão (Wayland)."
+
+msgid "Show the MixCue icon over other windows"
+msgstr "Mostrar o ícone do MixCue sobre as outras janelas"
+
+msgid "Show"
+msgstr "Mostrar"
+
+msgid "Always"
+msgstr "Sempre"
+
+msgid "Only while playing"
+msgstr "Só enquanto toca"
+
+msgid "Size"
+msgstr "Tamanho"
+
+msgid "Opacity"
+msgstr "Opacidade"
+
+msgid "Save position"
+msgstr "Salvar posição"
+
+msgid "Adjust position"
+msgstr "Ajustar posição"
+
+msgid "Top left"
+msgstr "Superior esquerdo"
+
+msgid "Top right"
+msgstr "Superior direito"
+
+msgid "Bottom left"
+msgstr "Inferior esquerdo"
+
+msgid "Bottom right"
+msgstr "Inferior direito"
+
+msgid "Move to corner"
+msgstr "Mover para o canto"
+
+msgid "Drag the icon to where you want it, then save."
+msgstr "Arraste o ícone para onde quiser e depois salve."

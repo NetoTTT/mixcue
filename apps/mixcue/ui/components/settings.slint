@@ -1,5 +1,5 @@
 import { Theme, MicState } from "../theme.slint";
-import { Button, Picker, Toggle } from "controls.slint";
+import { Button, Picker, Slider, Toggle } from "controls.slint";
 
 component Section inherits Rectangle {
     in property <string> title;
@@ -31,7 +31,21 @@ export component SettingsView inherits Rectangle {
     in property <int> output-index: -1;
     in property <bool> default-mic;
     in property <int> language-index;
+    in property <bool> overlay-available;
+    in property <bool> overlay-enabled;
+    in property <int> overlay-mode;
+    in property <float> overlay-size;
+    in property <string> overlay-size-text;
+    in property <float> overlay-opacity;
+    in property <string> overlay-opacity-text;
+    in property <bool> overlay-adjusting;
     callback close();
+    callback overlay-enabled-toggled(bool);
+    callback overlay-mode-selected(int);
+    callback overlay-size-changed(float);
+    callback overlay-opacity-changed(float);
+    callback overlay-adjust(bool);
+    callback overlay-corner(int);
     callback auto-gain-toggled(bool);
     callback hear-myself-toggled(bool);
     callback output-selected(int);
@@ -141,6 +155,117 @@ export component SettingsView inherits Rectangle {
                             text: @tr("Rename device");
                             enabled: !root.renaming;
                             clicked => { root.rename-mic(); }
+                        }
+                    }
+                }
+                Section {
+                    title: @tr("OVERLAY");
+                    if !root.overlay-available: Text {
+                        text: @tr("The overlay is not available in this session (Wayland).");
+                        color: Theme.muted;
+                        font-size: Theme.type-body;
+                        wrap: word-wrap;
+                    }
+                    if root.overlay-available: Toggle {
+                        label: @tr("Show the MixCue icon over other windows");
+                        checked: root.overlay-enabled;
+                        toggled(on) => { root.overlay-enabled-toggled(on); }
+                    }
+                    if root.overlay-available && root.overlay-enabled: VerticalLayout {
+                        spacing: Theme.s3;
+                        HorizontalLayout {
+                            spacing: Theme.s3;
+                            Text {
+                                text: @tr("Show");
+                                color: Theme.ink;
+                                font-size: Theme.type-body;
+                                vertical-alignment: center;
+                                min-width: 72px;
+                            }
+                            Picker {
+                                on-dark: false;
+                                min-width: 160px;
+                                max-width: 220px;
+                                horizontal-stretch: 1;
+                                model: [@tr("Always"), @tr("Only while playing")];
+                                current-index: root.overlay-mode;
+                                selected(i) => { root.overlay-mode-selected(i); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.s3;
+                            Text {
+                                text: @tr("Size");
+                                color: Theme.ink;
+                                font-size: Theme.type-body;
+                                vertical-alignment: center;
+                                min-width: 72px;
+                            }
+                            Slider {
+                                max-width: 220px;
+                                horizontal-stretch: 1;
+                                value: root.overlay-size;
+                                changed(v) => { root.overlay-size-changed(v); }
+                            }
+                            Text {
+                                text: root.overlay-size-text;
+                                color: Theme.muted;
+                                font-family: Theme.mono;
+                                font-size: Theme.type-caption;
+                                vertical-alignment: center;
+                                min-width: 48px;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.s3;
+                            Text {
+                                text: @tr("Opacity");
+                                color: Theme.ink;
+                                font-size: Theme.type-body;
+                                vertical-alignment: center;
+                                min-width: 72px;
+                            }
+                            Slider {
+                                max-width: 220px;
+                                horizontal-stretch: 1;
+                                value: root.overlay-opacity;
+                                changed(v) => { root.overlay-opacity-changed(v); }
+                            }
+                            Text {
+                                text: root.overlay-opacity-text;
+                                color: Theme.muted;
+                                font-family: Theme.mono;
+                                font-size: Theme.type-caption;
+                                vertical-alignment: center;
+                                min-width: 48px;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.s3;
+                            Button {
+                                text: root.overlay-adjusting ? @tr("Save position") : @tr("Adjust position");
+                                primary: root.overlay-adjusting;
+                                clicked => { root.overlay-adjust(!root.overlay-adjusting); }
+                            }
+                            Picker {
+                                on-dark: false;
+                                min-width: 140px;
+                                max-width: 200px;
+                                horizontal-stretch: 1;
+                                model: [@tr("Top left"), @tr("Top right"), @tr("Bottom left"), @tr("Bottom right")];
+                                placeholder: @tr("Move to corner");
+                                selected(i) => { root.overlay-corner(i); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        if root.overlay-adjusting: Text {
+                            text: @tr("Drag the icon to where you want it, then save.");
+                            color: Theme.muted;
+                            font-size: Theme.type-body;
+                            wrap: word-wrap;
                         }
                     }
                 }

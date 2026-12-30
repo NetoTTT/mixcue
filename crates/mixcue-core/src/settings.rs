@@ -1,3 +1,4 @@
+use crate::overlay::OverlaySettings;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -15,6 +16,7 @@ pub struct Settings {
     pub monitor_output: Option<String>,
     pub rename_mic_dismissed: bool,
     pub language: String,
+    pub overlay: OverlaySettings,
 }
 
 impl Default for Settings {
@@ -30,6 +32,7 @@ impl Default for Settings {
             monitor_output: None,
             rename_mic_dismissed: false,
             language: "auto".into(),
+            overlay: OverlaySettings::default(),
         }
     }
 }
@@ -98,6 +101,13 @@ mod tests {
             monitor_output: Some("Headphones".into()),
             rename_mic_dismissed: true,
             language: "pt".into(),
+            overlay: OverlaySettings {
+                enabled: false,
+                mode: crate::overlay::OverlayMode::Always,
+                size: 64,
+                opacity: 50,
+                position: Some((-20, 300)),
+            },
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
     }

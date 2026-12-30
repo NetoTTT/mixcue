@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 pub const MAX_VOICES: usize = 32;
@@ -7,6 +7,7 @@ pub const MAX_VOICES: usize = 32;
 /// Each slot packs `id + 1` in the high half and progress in millionths in the low half.
 pub struct Playback {
     pub blocks: AtomicU64,
+    active: AtomicBool,
     slots: [AtomicU64; MAX_VOICES],
 }
 
@@ -14,12 +15,17 @@ impl Default for Playback {
     fn default() -> Self {
         Self {
             blocks: AtomicU64::new(0),
+            active: AtomicBool::new(false),
             slots: std::array::from_fn(|_| AtomicU64::new(0)),
         }
     }
 }
 
 impl Playback {
+    pub fn any_playing(&self) -> bool {
+        self.active.load(Ordering::Acquire)
+    }
+
     /// `(id, progress 0..1)` for every playing voice.
     pub fn voices(&self) -> impl Iterator<Item = (usize, f32)> + '_ {
         self.slots.iter().filter_map(|s| {
@@ -79,6 +85,9 @@ impl Mixer {
             });
             slot.store(v, Ordering::Release);
         }
+        playback
+            .active
+            .store(!self.voices.is_empty(), Ordering::Release);
         playback.blocks.fetch_add(1, Ordering::Release);
     }
 
@@ -131,9 +140,11 @@ mod tests {
         m.mix_into(&mut buf);
         m.report(&p);
         assert_eq!(p.voices().collect::<Vec<_>>(), [(3, 0.5)]);
+        assert!(p.any_playing());
         m.stop_all();
         m.report(&p);
         assert_eq!(p.voices().count(), 0);
+        assert!(!p.any_playing());
     }
 
     #[test]
