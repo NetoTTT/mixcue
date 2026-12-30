@@ -56,7 +56,10 @@ pub fn probe(chord: &Chord) -> Vec<Conflict> {
     }
     for (pattern, conflict) in crate::imp::hotkeys::KNOWN {
         let hit = match *pattern {
-            WIN_ANY => chord.keys().iter().any(|k| k.modifier() == Some(KeyId::WIN)),
+            WIN_ANY => chord
+                .keys()
+                .iter()
+                .any(|k| k.modifier() == Some(KeyId::WIN)),
             p => Chord::parse(p).is_ok_and(|p| chord.matches_pattern(&p)),
         };
         if hit && !out.contains(conflict) {
@@ -78,6 +81,11 @@ pub fn key_label(key: KeyId) -> String {
         return format!("Mouse {b}");
     }
     crate::imp::hotkeys::layout_name(key).unwrap_or_else(|| key.to_string())
+}
+
+/// True when one of MixCue's own windows has the keyboard focus.
+pub fn app_is_foreground() -> bool {
+    crate::imp::hotkeys::app_is_foreground()
 }
 
 pub fn chord_label(chord: &Chord) -> String {
@@ -103,7 +111,9 @@ mod tests {
     #[test]
     fn known_tables() {
         assert!(p("LWin+D").iter().any(|c| matches!(c, Conflict::System(_))));
-        assert!(p("LAlt+Tab").iter().any(|c| matches!(c, Conflict::System(_))));
+        assert!(p("LAlt+Tab")
+            .iter()
+            .any(|c| matches!(c, Conflict::System(_))));
         assert_eq!(p("A"), vec![Conflict::Typing]);
         assert_eq!(p("Space"), vec![Conflict::Typing]);
         assert!(p("Ctrl+Shift+F9").is_empty());

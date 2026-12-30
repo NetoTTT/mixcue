@@ -1,4 +1,6 @@
-use crate::hotkeys::{Chord, Conflict, HotkeyBackend, HotkeyEvent, KeyId, Sink, Unavailable, WIN_ANY};
+use crate::hotkeys::{
+    Chord, Conflict, HotkeyBackend, HotkeyEvent, KeyId, Sink, Unavailable, WIN_ANY,
+};
 use mixcue_core::hotkey::ChordMatcher;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -14,9 +16,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MAPVK_VSC_TO_VK_EX, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
 };
 use windows::Win32::UI::Input::{
-    GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE,
-    RAWINPUTHEADER, RIDEV_DEVNOTIFY, RIDEV_INPUTSINK, RIDEV_REMOVE, RID_INPUT, RIM_TYPEKEYBOARD,
-    RIM_TYPEMOUSE,
+    GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
+    RIDEV_DEVNOTIFY, RIDEV_INPUTSINK, RIDEV_REMOVE, RID_INPUT, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetMessageW, PostMessageW, RegisterClassW,
@@ -74,12 +75,7 @@ impl Backend {
     fn send(&self, cmd: Cmd) {
         let _ = self.tx.send(cmd);
         unsafe {
-            let _ = PostMessageW(
-                Some(HWND(self.hwnd as _)),
-                WM_WAKE,
-                WPARAM(0),
-                LPARAM(0),
-            );
+            let _ = PostMessageW(Some(HWND(self.hwnd as _)), WM_WAKE, WPARAM(0), LPARAM(0));
         }
     }
 }
@@ -394,4 +390,17 @@ pub fn layout_name(key: KeyId) -> Option<String> {
         return None;
     }
     Some(String::from_utf16_lossy(&buf[..n as usize]))
+}
+
+pub fn app_is_foreground() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let mut pid = 0u32;
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid() {
+            return false;
+        }
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    pid == std::process::id()
 }

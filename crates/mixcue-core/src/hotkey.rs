@@ -378,7 +378,11 @@ impl ChordMatcher {
         self.count -= 1;
         let pressed = &self.pressed[..self.count];
         for b in &mut self.bindings {
-            if b.latched && !pressed.iter().any(|p| b.chord.keys().iter().any(|c| c.covers(*p))) {
+            if b.latched
+                && !pressed
+                    .iter()
+                    .any(|p| b.chord.keys().iter().any(|c| c.covers(*p)))
+            {
                 b.latched = false;
             }
             if b.fired && b.chord.keys().iter().any(|c| c.covers(key)) {
@@ -581,7 +585,12 @@ mod tests {
         assert_eq!(c("mouse4").to_string(), "Mouse4");
         assert_eq!(c("Ctrl+A"), c("a+ctrl"));
         assert_eq!(c("F1").len(), 1);
-        for s in ["LCtrl+LShift+F1", "Ctrl+Alt+Delete", "Mouse5+Space", "Pause"] {
+        for s in [
+            "LCtrl+LShift+F1",
+            "Ctrl+Alt+Delete",
+            "Mouse5+Space",
+            "Pause",
+        ] {
             assert_eq!(c(&c(s).to_string()), c(s));
         }
     }
@@ -616,7 +625,10 @@ mod tests {
         let mut m = matcher(&[("LCtrl+LShift+F1", 1)]);
         let e = run(&mut m, &[("F1", true), ("LShift", true), ("LCtrl", true)]);
         assert_eq!(e, vec![Pressed(1)]);
-        let e = run(&mut m, &[("LShift", false), ("F1", false), ("LCtrl", false)]);
+        let e = run(
+            &mut m,
+            &[("LShift", false), ("F1", false), ("LCtrl", false)],
+        );
         assert_eq!(e, vec![Released(1)]);
     }
 
@@ -646,7 +658,10 @@ mod tests {
     #[test]
     fn generic_modifier_matches_either_side() {
         let mut m = matcher(&[("Ctrl+F1", 1)]);
-        assert_eq!(run(&mut m, &[("RCtrl", true), ("F1", true)]), vec![Pressed(1)]);
+        assert_eq!(
+            run(&mut m, &[("RCtrl", true), ("F1", true)]),
+            vec![Pressed(1)]
+        );
         let mut m = matcher(&[("LCtrl+F1", 1)]);
         assert!(run(&mut m, &[("RCtrl", true), ("F1", true)]).is_empty());
         let mut m = matcher(&[("Ctrl+F1", 1)]);
@@ -656,7 +671,10 @@ mod tests {
     #[test]
     fn repeat_is_ignored() {
         let mut m = matcher(&[("F5", 3)]);
-        let e = run(&mut m, &[("F5", true), ("F5", true), ("F5", true), ("F5", false)]);
+        let e = run(
+            &mut m,
+            &[("F5", true), ("F5", true), ("F5", true), ("F5", false)],
+        );
         assert_eq!(e, vec![Pressed(3), Released(3)]);
     }
 
@@ -666,14 +684,25 @@ mod tests {
         let e = run(&mut m, &[("LAlt", true), ("Num1", true), ("LAlt", false)]);
         assert_eq!(e, vec![Pressed(2), Released(2)]);
         assert!(run(&mut m, &[("LAlt", true)]).is_empty());
-        let e = run(&mut m, &[("LAlt", false), ("Num1", false), ("Num1", true), ("LAlt", true)]);
+        let e = run(
+            &mut m,
+            &[
+                ("LAlt", false),
+                ("Num1", false),
+                ("Num1", true),
+                ("LAlt", true),
+            ],
+        );
         assert_eq!(e, vec![Pressed(2)]);
     }
 
     #[test]
     fn fires_once_until_released() {
         let mut m = matcher(&[("A+B", 1)]);
-        let e = run(&mut m, &[("A", true), ("B", true), ("C", true), ("C", false)]);
+        let e = run(
+            &mut m,
+            &[("A", true), ("B", true), ("C", true), ("C", false)],
+        );
         assert_eq!(e, vec![Pressed(1)]);
     }
 

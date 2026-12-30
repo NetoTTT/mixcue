@@ -1,4 +1,6 @@
-use crate::hotkeys::{Chord, Conflict, HotkeyBackend, HotkeyEvent, KeyId, Sink, Unavailable, WIN_ANY};
+use crate::hotkeys::{
+    Chord, Conflict, HotkeyBackend, HotkeyEvent, KeyId, Sink, Unavailable, WIN_ANY,
+};
 use mixcue_core::hotkey::{ChordMatcher, MatchEvent};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
@@ -147,10 +149,7 @@ fn run(conn: &RustConnection, root: u32, rx: Receiver<Cmd>, sink: Sink) {
             MatchEvent::Released(id) => HotkeyEvent::Released(id),
         })
     };
-    loop {
-        let Ok(event) = conn.wait_for_event() else {
-            break;
-        };
+    while let Ok(event) = conn.wait_for_event() {
         let input = match event {
             Event::XinputRawKeyPress(e) => key_from_x(e.detail).map(|k| (k, true)),
             Event::XinputRawKeyRelease(e) => key_from_x(e.detail).map(|k| (k, false)),
@@ -281,21 +280,25 @@ pub fn registered_elsewhere(chord: &Chord) -> bool {
     let root = conn.setup().roots[screen].root;
     let mut mask = ModMask::from(0u16);
     for k in &mods[..n] {
-        mask = mask
-            | match *k {
-                KeyId::CTRL => ModMask::CONTROL,
-                KeyId::SHIFT => ModMask::SHIFT,
-                KeyId::ALT => ModMask::M1,
-                _ => ModMask::M4,
-            };
+        mask |= match *k {
+            KeyId::CTRL => ModMask::CONTROL,
+            KeyId::SHIFT => ModMask::SHIFT,
+            KeyId::ALT => ModMask::M1,
+            _ => ModMask::M4,
+        };
     }
     let grab = conn
         .grab_key(true, root, mask, code, GrabMode::ASYNC, GrabMode::ASYNC)
         .map(|c| c.check());
-    let taken = matches!(grab, Ok(Err(ReplyError::X11Error(ref e))) if e.error_kind == ErrorKind::Access);
+    let taken =
+        matches!(grab, Ok(Err(ReplyError::X11Error(ref e))) if e.error_kind == ErrorKind::Access);
     let _ = conn.ungrab_key(code, root, mask);
     let _ = conn.flush();
     taken
+}
+
+pub fn app_is_foreground() -> bool {
+    true
 }
 
 pub fn layout_name(_: KeyId) -> Option<String> {
