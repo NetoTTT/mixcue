@@ -7,6 +7,7 @@ pub mod i18n;
 pub mod library;
 pub mod mixer;
 pub mod settings;
+pub mod wave;
 
 pub use config::{Config, Sound, TriggerMode};
 pub use library::Library;
