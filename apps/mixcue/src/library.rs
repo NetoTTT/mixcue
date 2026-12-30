@@ -55,6 +55,7 @@ struct Window {
 }
 
 const DETAIL_MS: f64 = 60_000.0;
+static TRIM_VIEW: std::sync::Mutex<(f64, f64)> = std::sync::Mutex::new((0.0, 0.0));
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
@@ -281,6 +282,7 @@ fn trim_render(ui: &AppWindow, from_ms: f32, to_ms: f32, width: i32, height: i32
     let (w, h) = (width.clamp(1, 8192) as u32, height.clamp(1, 2048) as u32);
     let (a, b) = (from_ms as f64, to_ms.max(from_ms + 1.0) as f64);
     let mut fetch = None;
+    *TRIM_VIEW.lock().unwrap_or_else(|e| e.into_inner()) = (a, b);
     let Some((cols, gain)) = with_state(|s| {
         let t = s.trim.as_mut()?;
         let cached = t
@@ -296,11 +298,8 @@ fn trim_render(ui: &AppWindow, from_ms: f32, to_ms: f32, width: i32, height: i32
                 let coarse =
                     v.duration_ms as f64 / v.peaks.len().max(1) as f64 > (b - a) / w as f64;
                 if coarse && b - a <= DETAIL_MS && !t.window_busy {
-                    let span = b - a;
-                    let from = (a - span / 2.0).max(0.0);
-                    let to = (b + span / 2.0).min(t.duration as f64);
                     t.window_busy = true;
-                    fetch = Some((t.key.clone(), t.file.clone(), from, to));
+                    fetch = Some((t.key.clone(), t.file.clone(), t.duration as f64));
                 }
                 v.columns(a, b, w as usize)
             }
@@ -311,15 +310,25 @@ fn trim_render(ui: &AppWindow, from_ms: f32, to_ms: f32, width: i32, height: i32
         return;
     };
     ui.set_trim_wave(draw_wave(&cols, gain, w, h));
-    if let Some((key, file, from, to)) = fetch {
+    if let Some((key, file, duration)) = fetch {
         let weak = ui.as_weak();
         std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            let (a, b) = *TRIM_VIEW.lock().unwrap_or_else(|e| e.into_inner());
+            let span = (b - a).min(DETAIL_MS);
+            let from = (a - span / 2.0).max(0.0);
+            let to = (a + span * 1.5).min(duration).max(from + 1.0);
             let result = wave::window(Path::new(&file), from as u32, to.ceil() as u32);
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 if !trim_is(&ui, &key) {
                     return;
                 }
                 let Ok((rate, samples)) = result else {
+                    with_state(|s| {
+                        if let Some(t) = s.trim.as_mut() {
+                            t.window_busy = false;
+                        }
+                    });
                     return;
                 };
                 with_state(|s| {

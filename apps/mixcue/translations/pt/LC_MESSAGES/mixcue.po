@@ -309,8 +309,8 @@ msgstr "{} (trecho {})"
 msgid "Could not preview the sound: {}"
 msgstr "Não foi possível ouvir o som: {}"
 
-msgid "Wheel: zoom · Shift+wheel: pan · Click: preview from there · Space: play/pause"
-msgstr "Roda: zoom · Shift+roda: mover · Clique: ouvir a partir dali · Espaço: tocar/pausar"
+msgid "Wheel: zoom · Shift+wheel, right/middle or Ctrl+drag, arrows: pan · Click: preview from there · Space: play/pause"
+msgstr "Roda: zoom · Shift+roda, arrastar com direito/meio ou Ctrl, setas: mover · Clique: ouvir a partir dali · Espaço: tocar/pausar"
 
 msgid "Fit"
 msgstr "Ajustar"
