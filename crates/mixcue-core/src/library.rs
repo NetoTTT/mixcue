@@ -16,6 +16,12 @@ fn yes() -> bool {
     true
 }
 
+fn is_zero(v: &u32) -> bool {
+    *v == 0
+}
+
+pub const DEFAULT_FADE_MS: u32 = 10;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Entry {
@@ -27,6 +33,69 @@ pub struct Entry {
     pub volume: f32,
     #[serde(default = "yes")]
     pub added: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub start_ms: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<u32>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub fade_in_ms: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub fade_out_ms: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Trim {
+    pub start_ms: u32,
+    pub end_ms: Option<u32>,
+    pub fade_in_ms: u32,
+    pub fade_out_ms: u32,
+}
+
+impl Trim {
+    pub fn is_full(&self) -> bool {
+        self.start_ms == 0 && self.end_ms.is_none()
+    }
+
+    /// Clamps to a sound of `duration_ms`; an end at the very end becomes None.
+    pub fn clamp(self, duration_ms: u32) -> Self {
+        let end = self.end_ms.unwrap_or(duration_ms).min(duration_ms);
+        let start = self.start_ms.min(end);
+        let len = end - start;
+        Self {
+            start_ms: start,
+            end_ms: (end < duration_ms).then_some(end),
+            fade_in_ms: self.fade_in_ms.min(len),
+            fade_out_ms: self.fade_out_ms.min(len),
+        }
+    }
+}
+
+impl Entry {
+    pub fn source(&self) -> &str {
+        self.file.as_deref().unwrap_or(&self.path)
+    }
+
+    pub fn is_clip(&self) -> bool {
+        self.file.is_some()
+    }
+
+    pub fn trim(&self) -> Trim {
+        Trim {
+            start_ms: self.start_ms,
+            end_ms: self.end_ms,
+            fade_in_ms: self.fade_in_ms,
+            fade_out_ms: self.fade_out_ms,
+        }
+    }
+
+    pub fn set_trim(&mut self, t: Trim) {
+        self.start_ms = t.start_ms;
+        self.end_ms = t.end_ms;
+        self.fade_in_ms = t.fade_in_ms;
+        self.fade_out_ms = t.fade_out_ms;
+    }
 }
 
 impl Default for Entry {
@@ -38,6 +107,11 @@ impl Default for Entry {
             mode: TriggerMode::OneShot,
             volume: default_volume(),
             added: true,
+            file: None,
+            start_ms: 0,
+            end_ms: None,
+            fade_in_ms: 0,
+            fade_out_ms: 0,
         }
     }
 }
@@ -129,6 +203,10 @@ pub fn key(path: &Path) -> String {
     let p = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let s = p.to_string_lossy();
     s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+}
+
+pub fn clip_key(file: &str, n: u32) -> String {
+    format!("{file}#clip{n}")
 }
 
 pub fn stem(key: &str) -> String {
@@ -252,6 +330,37 @@ impl Library {
         &mut self.sounds[i]
     }
 
+    /// File behind `key`: the key itself, or the file a clip points to.
+    pub fn source_of(&self, key: &str) -> String {
+        self.entry(key)
+            .map_or_else(|| key.to_string(), |e| e.source().to_string())
+    }
+
+    /// Next free clip number for `file`, counting from 1.
+    pub fn next_clip(&self, file: &str) -> u32 {
+        (1..)
+            .find(|n| self.entry(&clip_key(file, *n)).is_none())
+            .unwrap_or(1)
+    }
+
+    /// Adds a clip of the sound `key`: a separate entry on the same file with its own trim.
+    pub fn new_clip(&mut self, key: &str, name: &str, trim: Trim) -> String {
+        let file = self.source_of(key);
+        let base = self.entry(key).cloned().unwrap_or_default();
+        let clip = clip_key(&file, self.next_clip(&file));
+        let mut e = Entry {
+            path: clip.clone(),
+            name: name.to_string(),
+            mode: base.mode,
+            volume: base.volume,
+            file: Some(file),
+            ..Entry::default()
+        };
+        e.set_trim(trim);
+        self.sounds.push(e);
+        clip.clone()
+    }
+
     pub fn add_sound(&mut self, key: &str) -> bool {
         for f in &mut self.folders {
             f.excluded.retain(|k| k != key);
@@ -310,6 +419,16 @@ impl Library {
                 });
             }
         }
+        for it in items.iter_mut().filter(|it| it.folder.is_none()) {
+            let Some(file) = self.entry(&it.key).and_then(|e| e.file.as_deref()) else {
+                continue;
+            };
+            it.folder = self.folders.iter().enumerate().find_map(|(i, f)| {
+                let files = scan.folders.get(&f.path)?.as_ref()?;
+                (files.iter().any(|k| k == file) && !f.excluded.iter().any(|k| k == file))
+                    .then_some(i)
+            });
+        }
         items
     }
 
@@ -333,7 +452,12 @@ impl Library {
     }
 
     pub fn remove_sound(&mut self, item: &Item) {
-        if let Some(f) = item.folder.and_then(|i| self.folders.get_mut(i)) {
+        let clip = self.entry(&item.key).is_some_and(Entry::is_clip);
+        if let Some(f) = item
+            .folder
+            .filter(|_| !clip)
+            .and_then(|i| self.folders.get_mut(i))
+        {
             if !f.excluded.contains(&item.key) {
                 f.excluded.push(item.key.clone());
             }
@@ -537,6 +661,104 @@ mod tests {
         let mut lib = sample();
         lib.add_sound("/f/skip.wav");
         assert!(lib.folders[0].excluded.is_empty());
+    }
+
+    #[test]
+    fn old_entries_load_untrimmed_and_save_without_trim_fields() {
+        let lib =
+            Library::parse(r#"{"sounds":[{"path":"/a.wav","name":"A","volume":0.5}]}"#).unwrap();
+        let e = &lib.sounds[0];
+        assert!(e.trim().is_full());
+        assert_eq!(e.fade_in_ms, 0);
+        assert!(!e.is_clip());
+        assert_eq!(e.source(), "/a.wav");
+        let text = lib.to_text();
+        assert!(!text.contains("start_ms") && !text.contains("file"));
+    }
+
+    #[test]
+    fn trim_round_trips_and_clamps() {
+        let mut lib = Library::default();
+        lib.add_sound("/a.wav");
+        let t = Trim {
+            start_ms: 100,
+            end_ms: Some(900),
+            fade_in_ms: 10,
+            fade_out_ms: 10,
+        };
+        lib.entry_mut("/a.wav").set_trim(t);
+        assert_eq!(Library::parse(&lib.to_text()).unwrap(), lib);
+        assert_eq!(
+            Trim {
+                start_ms: 5000,
+                end_ms: Some(9000),
+                fade_in_ms: 50,
+                fade_out_ms: 0,
+            }
+            .clamp(1000),
+            Trim {
+                start_ms: 1000,
+                end_ms: None,
+                fade_in_ms: 0,
+                fade_out_ms: 0,
+            }
+        );
+        assert_eq!(t.clamp(900).end_ms, None);
+        assert_eq!(t.clamp(2000), t);
+    }
+
+    #[test]
+    fn clips_are_independent_entries_on_the_same_file() {
+        let mut lib = sample();
+        let t = Trim {
+            start_ms: 10,
+            end_ms: Some(20),
+            ..Trim::default()
+        };
+        let c1 = lib.new_clip("/a/horn.mp3", "Horn (clip 1)", t);
+        let c2 = lib.new_clip(&c1, "Horn (clip 2)", Trim::default());
+        assert_eq!(c1, "/a/horn.mp3#clip1");
+        assert_eq!(c2, "/a/horn.mp3#clip2");
+        assert_eq!(lib.source_of(&c2), "/a/horn.mp3");
+        assert_eq!(lib.entry(&c1).unwrap().hotkey, None);
+        let back = Library::parse(&lib.to_text()).unwrap();
+        assert_eq!(back, lib);
+        let scan = Scan::default();
+        let items = lib.resolve(&scan);
+        assert_eq!(items.len(), 3);
+        let horn = items
+            .iter()
+            .find(|i| i.key == "/a/horn.mp3")
+            .unwrap()
+            .clone();
+        lib.remove_sound(&horn);
+        assert!(lib.entry(&c1).is_some() && lib.entry(&c2).is_some());
+        let clip = lib
+            .resolve(&scan)
+            .into_iter()
+            .find(|i| i.key == c1)
+            .unwrap();
+        lib.remove_sound(&clip);
+        assert!(lib.entry(&c1).is_none());
+        assert!(lib.entry(&c2).is_some());
+        assert_eq!(lib.next_clip("/a/horn.mp3"), 1);
+    }
+
+    #[test]
+    fn clip_of_folder_sound_joins_folder_and_is_removed_not_hidden() {
+        let mut lib = sample();
+        let mut scan = Scan::default();
+        scan.folders
+            .insert("/f".into(), Some(vec!["/f/x.ogg".into()]));
+        let c = lib.new_clip("/f/x.ogg", "X (clip 1)", Trim::default());
+        let items = lib.resolve(&scan);
+        let clip = items.iter().find(|i| i.key == c).unwrap().clone();
+        assert_eq!(clip.folder, Some(0));
+        assert!(clip.added);
+        lib.remove_sound(&clip);
+        assert!(lib.entry(&c).is_none());
+        assert!(lib.folders[0].excluded.iter().all(|k| *k != c));
+        assert!(lib.resolve(&scan).iter().any(|i| i.key == "/f/x.ogg"));
     }
 
     #[test]

@@ -7,13 +7,16 @@ mod overlay;
 slint::include_modules!();
 
 use i18n::tr;
-use mixcue_core::decode::{self, DecodeError};
+use mixcue_core::decode::DecodeError;
 use mixcue_core::engine::{self, Command, Engine};
 use mixcue_core::gain::{self, QuietWatch};
 use mixcue_core::overlay::{
     Monitor, OverlayMode, OverlayScreen, OverlaySettings, MAX_OPACITY, MAX_SIZE, MIN_OPACITY,
     MIN_SIZE,
 };
+use mixcue_core::library::Trim;
+use mixcue_core::mixer::Span;
+use mixcue_core::stream::{self, Opened};
 use mixcue_core::Settings;
 use mixcue_platform::{InstallError, InstallStep, VirtualMic};
 use slint::{Model, ModelRc, SharedString, VecModel};
@@ -25,6 +28,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 type Clip = (u32, Arc<[f32]>);
+type PreviewPcm = (String, u32, Arc<[f32]>);
 
 thread_local! {
     static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
@@ -35,6 +39,10 @@ thread_local! {
     static RETIRED: RefCell<Vec<Arc<[f32]>>> = const { RefCell::new(Vec::new()) };
     static STARTED: RefCell<HashMap<i32, u64>> = RefCell::new(HashMap::new());
     static POLL: slint::Timer = slint::Timer::default();
+    static PREVIEW: RefCell<Option<engine::Preview>> = const { RefCell::new(None) };
+    static PREVIEW_TICK: RefCell<u64> = const { RefCell::new(0) };
+    static PREVIEW_PCM: RefCell<Option<PreviewPcm>> = const { RefCell::new(None) };
+    static PREVIEW_CLOCK: slint::Timer = slint::Timer::default();
 }
 
 fn save_settings(f: impl FnOnce(&mut Settings)) {
@@ -280,10 +288,7 @@ fn decode_error_text(e: &DecodeError) -> String {
     match e {
         DecodeError::Open(m) => i18n::trf("could not open the file ({})", &[m]),
         DecodeError::TooLarge => tr("the file is too large"),
-        DecodeError::TooLong => i18n::trf(
-            "sounds can be at most {} minutes long",
-            &[&(decode::MAX_SECONDS / 60).to_string()],
-        ),
+        DecodeError::TooLong => tr("sounds can be at most 1 hour long"),
         DecodeError::Unsupported => tr("this format is not supported"),
         DecodeError::Corrupt(m) => i18n::trf("the file is damaged ({})", &[m]),
     }
@@ -390,17 +395,168 @@ fn with_sounds(ui: &AppWindow, f: impl FnOnce(&VecModel<SoundItem>)) {
     }
 }
 
-fn start_clip(ui: &AppWindow, id: i32, clip: Arc<[f32]>) {
+fn span_for(len: usize, rate: u32, t: mixcue_core::library::Trim) -> Span {
+    Span::from_ms(len, rate, t.start_ms, t.end_ms, t.fade_in_ms, t.fade_out_ms)
+}
+
+fn stop_preview() {
+    PREVIEW_TICK.with(|t| *t.borrow_mut() += 1);
+    PREVIEW.with(|p| p.borrow_mut().take());
+    PREVIEW_CLOCK.with(|t| t.stop());
+}
+
+fn forget_preview_audio() {
+    PREVIEW_PCM.with(|p| p.borrow_mut().take());
+}
+
+fn preview_ended(ui: &AppWindow) {
+    ui.set_trim_playing(false);
+    ui.set_trim_playhead(-1);
+}
+
+fn with_preview_device<R>(open: impl FnOnce(Option<&str>) -> R) -> R {
+    match SETTINGS.with(|s| s.borrow().monitor_output.clone()) {
+        Some(id) => mixcue_platform::with_monitor_output(&id, open),
+        None => open(None),
+    }
+}
+
+fn preview(ui: &AppWindow, trim: Trim, from_ms: i32) {
+    stop_preview();
+    let Some(file) = library::trim_source() else {
+        return;
+    };
+    let mut trim = trim;
+    let end = trim.end_ms.unwrap_or(u32::MAX);
+    if from_ms > trim.start_ms as i32 && (from_ms as u32) < end {
+        trim.start_ms = from_ms as u32;
+    }
+    let rate = match with_preview_device(engine::preview_rate) {
+        Ok(r) => r,
+        Err(e) => {
+            preview_ended(ui);
+            ui.set_notice(i18n::trf("Could not preview the sound: {}", &[&e.to_string()]).into());
+            return;
+        }
+    };
+    ui.set_trim_playing(true);
+    let cached = PREVIEW_PCM.with(|p| {
+        p.borrow()
+            .as_ref()
+            .filter(|(f, r, _)| *f == file && *r == rate)
+            .map(|(_, _, s)| s.clone())
+    });
+    if let Some(samples) = cached {
+        start_preview(ui, Opened::Memory(samples), rate, trim);
+        return;
+    }
+    let tick = PREVIEW_TICK.with(|t| *t.borrow());
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let result = stream::open(
+            std::path::Path::new(&file),
+            rate,
+            trim.start_ms,
+            trim.end_ms,
+        );
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if PREVIEW_TICK.with(|t| *t.borrow()) != tick || !ui.get_trim_open() {
+                return;
+            }
+            match result {
+                Ok(opened) => {
+                    if let Opened::Memory(samples) = &opened {
+                        PREVIEW_PCM.with(|p| *p.borrow_mut() = Some((file, rate, samples.clone())));
+                    }
+                    start_preview(&ui, opened, rate, trim);
+                }
+                Err(e) => {
+                    preview_ended(&ui);
+                    ui.set_trim_error(decode_error_text(&e).into());
+                }
+            }
+        });
+    });
+}
+
+fn start_preview(ui: &AppWindow, opened: Opened, rate: u32, trim: Trim) {
+    let frames = |ms: u32| (ms as u64 * rate as u64 / 1000) as usize;
+    let result = match opened {
+        Opened::Memory(samples) => with_preview_device(|dev| {
+            let span = span_for(samples.len(), rate, trim);
+            engine::preview(dev, engine::PreviewSource::Memory(&samples, rate, span))
+        }),
+        Opened::Stream(s) => with_preview_device(|dev| {
+            let fades = (frames(trim.fade_in_ms), frames(trim.fade_out_ms));
+            engine::preview(dev, engine::PreviewSource::Stream(s, fades.0, fades.1))
+        }),
+    };
+    match result {
+        Ok(p) => {
+            PREVIEW.with(|s| *s.borrow_mut() = Some(p));
+            let origin = trim.start_ms as i32;
+            ui.set_trim_playhead(origin);
+            let weak = ui.as_weak();
+            PREVIEW_CLOCK.with(|t| {
+                t.start(
+                    slint::TimerMode::Repeated,
+                    Duration::from_millis(33),
+                    move || {
+                        let Some(ui) = weak.upgrade() else {
+                            return;
+                        };
+                        let state = PREVIEW
+                            .with(|p| p.borrow().as_ref().map(|p| (p.position_ms(), p.finished())));
+                        match state {
+                            Some((pos, false)) => ui.set_trim_playhead(origin + pos as i32),
+                            _ => {
+                                stop_preview();
+                                preview_ended(&ui);
+                            }
+                        }
+                    },
+                )
+            });
+        }
+        Err(e) => {
+            preview_ended(ui);
+            ui.set_notice(i18n::trf("Could not preview the sound: {}", &[&e.to_string()]).into());
+        }
+    }
+}
+
+fn start_clip(ui: &AppWindow, id: i32, clip: Arc<[f32]>, rate: u32) {
+    let span = span_for(clip.len(), rate, library::trim_of(id));
+    start_voice(ui, id, |volume| Command::Play {
+        id: id as usize,
+        samples: clip,
+        span,
+        volume,
+    });
+}
+
+fn start_stream(ui: &AppWindow, id: i32, stream: stream::Stream, trim: Trim) {
+    let frames = |ms: u32| (ms as u64 * stream.rate as u64 / 1000) as usize;
+    let span = Span::stream(
+        stream.frames,
+        frames(trim.fade_in_ms),
+        frames(trim.fade_out_ms),
+    );
+    start_voice(ui, id, |volume| Command::PlayStream {
+        id: id as usize,
+        stream,
+        span,
+        volume,
+    });
+}
+
+fn start_voice(ui: &AppWindow, id: i32, command: impl FnOnce(f32) -> Command) {
     with_sounds(ui, |model| {
         let Some(volume) = model.iter().find(|s| s.id == id).map(|s| s.volume) else {
             return;
         };
         let blocks = playback_blocks();
-        if !send(Command::Play {
-            id: id as usize,
-            samples: clip,
-            volume,
-        }) {
+        if !send(command(volume)) {
             return;
         }
         STARTED.with(|s| s.borrow_mut().insert(id, blocks));
@@ -711,7 +867,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 .map(|(_, clip)| clip.clone())
         });
         if let Some(clip) = cached {
-            start_clip(&ui, id, clip);
+            start_clip(&ui, id, clip, rate);
             return;
         }
         let Some(path) = PATHS.with(|p| p.borrow().get(&id).cloned()) else {
@@ -724,16 +880,18 @@ fn main() -> Result<(), slint::PlatformError> {
             .map(|s| s.name.to_string())
             .unwrap_or_default();
         let weak = ui.as_weak();
+        let trim = library::trim_of(id);
         std::thread::spawn(move || {
-            let result = decode::load(&path, rate);
+            let result = stream::open(&path, rate, trim.start_ms, trim.end_ms);
             let _ = weak.upgrade_in_event_loop(move |ui| match result {
-                Ok(clip) => {
+                Ok(Opened::Stream(s)) => start_stream(&ui, id, s, trim),
+                Ok(Opened::Memory(clip)) => {
                     if let Some((_, old)) =
                         CLIPS.with(|c| c.borrow_mut().insert(id, (rate, clip.clone())))
                     {
                         RETIRED.with(|r| r.borrow_mut().push(old));
                     }
-                    start_clip(&ui, id, clip);
+                    start_clip(&ui, id, clip, rate);
                 }
                 Err(e) => ui.set_notice(
                     i18n::trf("Could not play {}: {}", &[&name, &decode_error_text(&e)]).into(),

@@ -8,6 +8,8 @@ pub mod library;
 pub mod mixer;
 pub mod overlay;
 pub mod settings;
+pub mod stream;
+pub mod wave;
 
 pub use config::{Config, Sound, TriggerMode};
 pub use library::Library;

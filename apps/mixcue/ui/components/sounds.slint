@@ -52,6 +52,26 @@ component RemoveButton inherits Rectangle {
     }
 }
 
+component TrimButton inherits Rectangle {
+    in property <bool> shown;
+    callback clicked;
+    width: 24px;
+    height: 24px;
+    border-radius: Theme.r-sm;
+    background: touch.has-hover ? Theme.paper-deep : transparent;
+    opacity: root.shown || touch.has-hover ? 1 : 0;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Image {
+        source: @image-url("../assets/icons/trim.svg");
+        width: 14px;
+        height: 14px;
+        colorize: touch.has-hover ? Theme.ink : Theme.muted;
+    }
+}
+
 global Modes {
     public pure function next(m: TriggerMode) -> TriggerMode {
         return m == TriggerMode.hold ? TriggerMode.toggle : m == TriggerMode.toggle ? TriggerMode.oneshot : TriggerMode.hold;
@@ -66,6 +86,7 @@ export component SoundRow inherits Rectangle {
     callback set-volume(int, float);
     callback set-mode(int, TriggerMode);
     callback remove(int);
+    callback trim(int);
     height: 52px;
     background: root.sound.playing ? Theme.play-soft : touch.has-hover ? Theme.hover : transparent;
     touch := TouchArea {
@@ -134,6 +155,13 @@ export component SoundRow inherits Rectangle {
             }
             VerticalLayout {
                 alignment: center;
+                TrimButton {
+                    shown: touch.has-hover && root.sound.available;
+                    clicked => { if root.sound.available { root.trim(root.sound.id); } }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
                 RemoveButton {
                     shown: touch.has-hover;
                     clicked => { root.remove(root.sound.id); }
@@ -150,6 +178,7 @@ export component SoundTile inherits Rectangle {
     callback set-hotkey(int);
     callback set-mode(int, TriggerMode);
     callback remove(int);
+    callback trim(int);
     border-radius: Theme.r-lg;
     border-width: 1px;
     border-color: root.sound.playing ? Theme.signal-dark : Theme.line;
@@ -182,6 +211,13 @@ export component SoundTile inherits Rectangle {
                     font-weight: 600;
                     wrap: word-wrap;
                     overflow: elide;
+                }
+                if root.sound.available: VerticalLayout {
+                    alignment: start;
+                    TrimButton {
+                        shown: touch.has-hover;
+                        clicked => { root.trim(root.sound.id); }
+                    }
                 }
                 VerticalLayout {
                     alignment: start;

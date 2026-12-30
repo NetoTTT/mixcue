@@ -1,6 +1,6 @@
 use crate::i18n::{tr, trf};
 use crate::{AppWindow, FolderItem, PickItem, SoundItem, SoundList, Source, TriggerMode};
-use mixcue_core::library::{self, fold, Item, Library, Scan, ViewMode};
+use mixcue_core::library::{self, fold, Item, Library, Scan, Trim, ViewMode, DEFAULT_FADE_MS};
 use mixcue_core::TriggerMode as Mode;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -33,7 +33,29 @@ struct State {
     editor: Option<Editor>,
     pending: Option<Pending>,
     read_only: bool,
+    trim: Option<TrimTarget>,
 }
+
+struct TrimTarget {
+    key: String,
+    file: String,
+    duration: u32,
+    wave: Option<mixcue_core::wave::Wave>,
+    samples: Option<std::sync::Arc<[f32]>>,
+    window: Option<Window>,
+    window_busy: bool,
+    gain: f32,
+}
+
+struct Window {
+    from_ms: f64,
+    to_ms: f64,
+    rate: u32,
+    samples: Vec<f32>,
+}
+
+const DETAIL_MS: f64 = 60_000.0;
+static TRIM_VIEW: std::sync::Mutex<(f64, f64)> = std::sync::Mutex::new((0.0, 0.0));
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
@@ -108,12 +130,302 @@ fn id_for(s: &mut State, key: &str) -> i32 {
     let id = s.ids.len() as i32;
     s.ids.insert(key.to_string(), id);
     s.keys.insert(id, key.to_string());
-    crate::PATHS.with(|p| p.borrow_mut().insert(id, PathBuf::from(key)));
+    let file = s.lib.source_of(key);
+    crate::PATHS.with(|p| p.borrow_mut().insert(id, PathBuf::from(file)));
     id
 }
 
 pub fn key_of(id: i32) -> Option<String> {
     with_state(|s| s.keys.get(&id).cloned())
+}
+
+pub fn trim_of(id: i32) -> Trim {
+    with_state(|s| {
+        s.keys
+            .get(&id)
+            .and_then(|k| s.lib.entry(k))
+            .map(|e| e.trim())
+            .unwrap_or_default()
+    })
+}
+
+fn trim_values(start: i32, end: i32, fade_in: i32, fade_out: i32) -> Trim {
+    let ms = |v: i32| v.max(0) as u32;
+    Trim {
+        start_ms: ms(start),
+        end_ms: Some(ms(end)),
+        fade_in_ms: ms(fade_in),
+        fade_out_ms: ms(fade_out),
+    }
+}
+
+fn open_trim(ui: &AppWindow, id: i32) {
+    let Some((key, file, entry, n)) = with_state(|s| {
+        let key = s.keys.get(&id)?.clone();
+        let file = s.lib.source_of(&key);
+        let entry = s
+            .lib
+            .entry(&key)
+            .cloned()
+            .unwrap_or_else(|| library::Entry {
+                name: library::stem(&key),
+                ..Default::default()
+            });
+        let n = s.lib.next_clip(&file);
+        s.trim = Some(TrimTarget {
+            key: key.clone(),
+            file: file.clone(),
+            duration: 0,
+            wave: None,
+            samples: None,
+            window: None,
+            window_busy: false,
+            gain: 1.0,
+        });
+        Some((key, file, entry, n))
+    }) else {
+        return;
+    };
+    let name = ui
+        .get_sounds()
+        .iter()
+        .find(|r| r.id == id)
+        .map_or(entry.name.clone(), |r| r.name.to_string());
+    let t = entry.trim();
+    let fades = if t.is_full() {
+        (DEFAULT_FADE_MS, DEFAULT_FADE_MS)
+    } else {
+        (t.fade_in_ms, t.fade_out_ms)
+    };
+    ui.set_trim_name(name.as_str().into());
+    ui.set_trim_clip_name(trf("{} (clip {})", &[&name, &n.to_string()]).into());
+    ui.set_trim_duration(0);
+    ui.set_trim_wave(slint::Image::default());
+    ui.set_trim_playhead(-1);
+    ui.set_trim_cursor(-1);
+    ui.set_trim_error(SharedString::new());
+    ui.set_trim_progress(-1);
+    ui.set_trim_start(t.start_ms as i32);
+    ui.set_trim_end(t.end_ms.map_or(0, |e| e as i32));
+    ui.set_trim_fade_in(fades.0 as i32);
+    ui.set_trim_fade_out(fades.1 as i32);
+    ui.set_trim_open(true);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        use mixcue_core::wave;
+        let path = Path::new(&file);
+        let progress_ui = weak.clone();
+        let progress_key = key.clone();
+        let result = wave::load(path, wave::cache_dir().as_deref(), |p| {
+            let k = progress_key.clone();
+            let _ = progress_ui.upgrade_in_event_loop(move |ui| {
+                if trim_is(&ui, &k) {
+                    ui.set_trim_progress((p * 100.0).round() as i32);
+                }
+            });
+        });
+        let short = result
+            .as_ref()
+            .is_ok_and(|w| !mixcue_core::decode::streams(Some(w.duration_ms as u64)));
+        let k = key.clone();
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if !trim_is(&ui, &k) {
+                return;
+            }
+            ui.set_trim_progress(-1);
+            match result {
+                Ok(w) => {
+                    let t = t.clamp(w.duration_ms);
+                    with_state(|s| {
+                        if let Some(tt) = s.trim.as_mut() {
+                            tt.duration = w.duration_ms;
+                            tt.gain = wave::display_gain(w.peak());
+                            tt.wave = Some(w.clone());
+                        }
+                    });
+                    ui.set_trim_start(t.start_ms as i32);
+                    ui.set_trim_end(t.end_ms.unwrap_or(w.duration_ms) as i32);
+                    ui.set_trim_duration(w.duration_ms as i32);
+                    ui.set_trim_data_rev(ui.get_trim_data_rev() + 1);
+                }
+                Err(e) => ui.set_trim_error(crate::decode_error_text(&e).into()),
+            }
+        });
+        if !short {
+            return;
+        }
+        let Ok(samples) = mixcue_core::decode::load(path, wave::RATE) else {
+            return;
+        };
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if !trim_is(&ui, &key) {
+                return;
+            }
+            let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            with_state(|s| {
+                if let Some(tt) = s.trim.as_mut() {
+                    tt.gain = wave::display_gain(peak);
+                    tt.samples = Some(samples);
+                }
+            });
+            ui.set_trim_data_rev(ui.get_trim_data_rev() + 1);
+        });
+    });
+}
+
+fn trim_is(ui: &AppWindow, key: &str) -> bool {
+    ui.get_trim_open() && with_state(|s| s.trim.as_ref().is_some_and(|t| t.key == key))
+}
+
+fn trim_render(ui: &AppWindow, from_ms: f32, to_ms: f32, width: i32, height: i32) {
+    use mixcue_core::wave;
+    let (w, h) = (width.clamp(1, 8192) as u32, height.clamp(1, 2048) as u32);
+    let (a, b) = (from_ms as f64, to_ms.max(from_ms + 1.0) as f64);
+    let mut fetch = None;
+    *TRIM_VIEW.lock().unwrap_or_else(|e| e.into_inner()) = (a, b);
+    let Some((cols, gain)) = with_state(|s| {
+        let t = s.trim.as_mut()?;
+        let cached = t
+            .window
+            .as_ref()
+            .filter(|x| x.from_ms <= a && x.to_ms >= b.min(t.duration as f64));
+        let cols = match (&t.samples, cached, &t.wave) {
+            (Some(x), _, _) => wave::columns(x, wave::RATE, a, b, w as usize),
+            (None, Some(x), _) => {
+                wave::columns(&x.samples, x.rate, a - x.from_ms, b - x.from_ms, w as usize)
+            }
+            (None, None, Some(v)) => {
+                let coarse =
+                    v.duration_ms as f64 / v.peaks.len().max(1) as f64 > (b - a) / w as f64;
+                if coarse && b - a <= DETAIL_MS && !t.window_busy {
+                    t.window_busy = true;
+                    fetch = Some((t.key.clone(), t.file.clone(), t.duration as f64));
+                }
+                v.columns(a, b, w as usize)
+            }
+            _ => return None,
+        };
+        Some((cols, t.gain))
+    }) else {
+        return;
+    };
+    ui.set_trim_wave(draw_wave(&cols, gain, w, h));
+    if let Some((key, file, duration)) = fetch {
+        let weak = ui.as_weak();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            let (a, b) = *TRIM_VIEW.lock().unwrap_or_else(|e| e.into_inner());
+            let span = (b - a).min(DETAIL_MS);
+            let from = (a - span / 2.0).max(0.0);
+            let to = (a + span * 1.5).min(duration).max(from + 1.0);
+            let result = wave::window(Path::new(&file), from as u32, to.ceil() as u32);
+            let _ = weak.upgrade_in_event_loop(move |ui| {
+                if !trim_is(&ui, &key) {
+                    return;
+                }
+                let Ok((rate, samples)) = result else {
+                    with_state(|s| {
+                        if let Some(t) = s.trim.as_mut() {
+                            t.window_busy = false;
+                        }
+                    });
+                    return;
+                };
+                with_state(|s| {
+                    if let Some(t) = s.trim.as_mut() {
+                        t.window_busy = false;
+                        t.window = Some(Window {
+                            from_ms: from,
+                            to_ms: to,
+                            rate,
+                            samples,
+                        });
+                    }
+                });
+                ui.set_trim_data_rev(ui.get_trim_data_rev() + 1);
+            });
+        });
+    }
+}
+
+fn draw_wave(cols: &[(f32, f32)], gain: f32, w: u32, h: u32) -> slint::Image {
+    let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(w, h);
+    let mid = h as f32 / 2.0;
+    let half = mid - 1.0;
+    let pixels = buf.make_mut_slice();
+    for (x, (lo, hi)) in cols.iter().enumerate().take(w as usize) {
+        let top = mid - (hi * gain).clamp(-1.0, 1.0) * half;
+        let bottom = mid - (lo * gain).clamp(-1.0, 1.0) * half;
+        let (top, bottom) = (top.min(mid - 0.5), bottom.max(mid + 0.5));
+        for y in (top.floor() as u32)..(bottom.ceil() as u32).min(h) {
+            let (y0, y1) = (y as f32, y as f32 + 1.0);
+            let cover = (y1.min(bottom) - y0.max(top)).clamp(0.0, 1.0);
+            pixels[(y * w) as usize + x] = slint::Rgba8Pixel {
+                r: 0x20,
+                g: 0x23,
+                b: 0x1f,
+                a: (cover * 255.0).round() as u8,
+            };
+        }
+    }
+    slint::Image::from_rgba8(buf)
+}
+
+fn close_trim(ui: &AppWindow) {
+    with_state(|s| s.trim = None);
+    ui.set_trim_open(false);
+    crate::stop_preview();
+    crate::forget_preview_audio();
+    crate::preview_ended(ui);
+}
+
+fn trim_target() -> Option<(String, u32)> {
+    with_state(|s| {
+        s.trim
+            .as_ref()
+            .filter(|t| t.duration > 0)
+            .map(|t| (t.key.clone(), t.duration))
+    })
+}
+
+pub fn trim_source() -> Option<String> {
+    with_state(|s| s.trim.as_ref().map(|t| s.lib.source_of(&t.key)))
+}
+
+fn trim_save(ui: &AppWindow, trim: Trim) {
+    let Some((key, duration)) = trim_target() else {
+        return;
+    };
+    with_state(|s| s.lib.entry_mut(&key).set_trim(trim.clamp(duration)));
+    persist();
+    close_trim(ui);
+    refresh(ui);
+}
+
+fn trim_save_clip(ui: &AppWindow, name: &str, trim: Trim) {
+    let name = name.trim();
+    let Some((key, duration)) = trim_target() else {
+        return;
+    };
+    if name.is_empty() {
+        return;
+    }
+    with_state(|s| {
+        let clip = s.lib.new_clip(&key, name, trim.clamp(duration));
+        if let (LIST, id) = s.source {
+            if let Some(l) = s.lib.list_mut(id as u32) {
+                let at = l
+                    .sounds
+                    .iter()
+                    .position(|k| *k == key)
+                    .map_or(l.sounds.len(), |i| i + 1);
+                l.sounds.insert(at, clip);
+            }
+        }
+    });
+    persist();
+    close_trim(ui);
+    refresh(ui);
 }
 
 pub fn set_mode(ui: &AppWindow, id: i32, mode: TriggerMode) {
@@ -267,7 +579,8 @@ fn select(ui: &AppWindow, kind: i32, id: i32) {
 }
 
 fn rescan(ui: &AppWindow) {
-    let (folders, added): (Vec<(String, bool)>, Vec<String>) = with_state(|s| {
+    type Files = Vec<(String, String)>;
+    let (folders, added): (Vec<(String, bool)>, Files) = with_state(|s| {
         (
             s.lib
                 .folders
@@ -278,7 +591,7 @@ fn rescan(ui: &AppWindow) {
                 .sounds
                 .iter()
                 .filter(|e| e.added)
-                .map(|e| e.path.clone())
+                .map(|e| (e.path.clone(), e.source().to_string()))
                 .collect(),
         )
     });
@@ -291,7 +604,8 @@ fn rescan(ui: &AppWindow) {
         }
         scan.missing = added
             .into_iter()
-            .filter(|k| !Path::new(k).is_file())
+            .filter(|(_, f)| !Path::new(f).is_file())
+            .map(|(k, _)| k)
             .collect();
         let _ = weak.upgrade_in_event_loop(move |ui| {
             with_state(|s| {
@@ -301,7 +615,10 @@ fn rescan(ui: &AppWindow) {
                     }
                 }
                 for k in scan.missing {
-                    if s.lib.entry(&k).is_some_and(|e| e.added) && !Path::new(&k).is_file() {
+                    if s.lib
+                        .entry(&k)
+                        .is_some_and(|e| e.added && !Path::new(e.source()).is_file())
+                    {
                         s.scan.missing.insert(k);
                     }
                 }
@@ -388,6 +705,7 @@ fn remove_sound(ui: &AppWindow, id: i32) {
     let Some(item) = item else { return };
     let folder = with_state(|s| {
         item.folder
+            .filter(|_| !s.lib.entry(&item.key).is_some_and(|e| e.is_clip()))
             .and_then(|i| s.lib.folders.get(i))
             .map(|f| folder_name(&f.path))
     });
@@ -715,6 +1033,49 @@ pub fn setup(ui: &AppWindow) {
     ui.on_editor_delete(move || {
         if let Some(ui) = weak.upgrade() {
             editor_delete(&ui);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_trim_sound(move |id| {
+        if let Some(ui) = weak.upgrade() {
+            open_trim(&ui, id);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_trim_closed(move || {
+        if let Some(ui) = weak.upgrade() {
+            close_trim(&ui);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_trim_save(move |a, b, c, d| {
+        if let Some(ui) = weak.upgrade() {
+            trim_save(&ui, trim_values(a, b, c, d));
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_trim_save_clip(move |name, a, b, c, d| {
+        if let Some(ui) = weak.upgrade() {
+            trim_save_clip(&ui, &name, trim_values(a, b, c, d));
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_trim_preview(move |a, b, c, d, from| {
+        if let Some(ui) = weak.upgrade() {
+            crate::preview(&ui, trim_values(a, b, c, d), from);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_trim_stop_preview(move || {
+        if let Some(ui) = weak.upgrade() {
+            crate::stop_preview();
+            crate::preview_ended(&ui);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_trim_render(move |a, b, w, h| {
+        if let Some(ui) = weak.upgrade() {
+            trim_render(&ui, a, b, w, h);
         }
     });
 }
