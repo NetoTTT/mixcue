@@ -1,5 +1,27 @@
 import { Theme, MicState } from "../theme.slint";
-import { Button, Picker, Toggle } from "controls.slint";
+import { Button, Picker, Toggle, Keycap } from "controls.slint";
+
+component HotkeyLine inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> keys;
+    callback clicked();
+    spacing: Theme.s3;
+    Text {
+        text: root.label;
+        color: Theme.ink;
+        font-size: Theme.type-body;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+    VerticalLayout {
+        alignment: center;
+        Keycap {
+            width: 160px;
+            text: root.keys;
+            clicked => { root.clicked(); }
+        }
+    }
+}
 
 component Section inherits Rectangle {
     in property <string> title;
@@ -31,6 +53,9 @@ export component SettingsView inherits Rectangle {
     in property <int> output-index: -1;
     in property <bool> default-mic;
     in property <int> language-index;
+    in property <string> stop-all-hotkey;
+    in property <string> monitor-hotkey;
+    callback set-global-hotkey(int);
     callback close();
     callback auto-gain-toggled(bool);
     callback hear-myself-toggled(bool);
@@ -142,6 +167,19 @@ export component SettingsView inherits Rectangle {
                             enabled: !root.renaming;
                             clicked => { root.rename-mic(); }
                         }
+                    }
+                }
+                Section {
+                    title: @tr("HOTKEYS");
+                    HotkeyLine {
+                        label: @tr("Stop all sounds");
+                        keys: root.stop-all-hotkey;
+                        clicked => { root.set-global-hotkey(0); }
+                    }
+                    HotkeyLine {
+                        label: @tr("Turn Hear myself on or off");
+                        keys: root.monitor-hotkey;
+                        clicked => { root.set-global-hotkey(1); }
                     }
                 }
                 Section {

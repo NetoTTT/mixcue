@@ -130,6 +130,64 @@ pub fn set_volume(ui: &AppWindow, id: i32, volume: f32) {
     crate::with_sounds(ui, |m| crate::set_row(m, id, |r| r.volume = volume));
 }
 
+pub struct Binding {
+    pub id: i32,
+    pub name: String,
+    pub hotkey: String,
+}
+
+pub fn hotkey_bindings() -> Vec<Binding> {
+    with_state(|s| {
+        let found: Vec<(String, String, String)> = s
+            .lib
+            .sounds
+            .iter()
+            .filter_map(|e| {
+                let h = e.hotkey.clone().filter(|h| !h.is_empty())?;
+                Some((e.path.clone(), display_name(e), h))
+            })
+            .collect();
+        found
+            .into_iter()
+            .map(|(key, name, hotkey)| Binding {
+                id: id_for(s, &key),
+                name,
+                hotkey,
+            })
+            .collect()
+    })
+}
+
+fn display_name(e: &library::Entry) -> String {
+    if !e.name.is_empty() {
+        return e.name.clone();
+    }
+    Path::new(&e.path)
+        .file_stem()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| e.path.clone())
+}
+
+pub fn sound_info(id: i32) -> Option<(String, Mode, f32)> {
+    let key = key_of(id)?;
+    with_state(|s| {
+        s.lib
+            .entry(&key)
+            .map(|e| (display_name(e), e.mode, e.volume))
+    })
+}
+
+pub fn set_hotkey(ui: &AppWindow, id: i32, hotkey: Option<String>) {
+    let Some(key) = key_of(id) else { return };
+    let label = hotkey
+        .as_deref()
+        .map(crate::hotkeys::label)
+        .unwrap_or_default();
+    with_state(|s| s.lib.entry_mut(&key).hotkey = hotkey);
+    persist();
+    crate::with_sounds(ui, |m| crate::set_row(m, id, |r| r.hotkey = label.into()));
+}
+
 fn refresh(ui: &AppWindow) {
     with_state(|s| s.items = s.lib.resolve(&s.scan));
     render(ui);
@@ -179,7 +237,12 @@ fn render(ui: &AppWindow) {
                 SoundItem {
                     id,
                     name: it.name.as_str().into(),
-                    hotkey: e.hotkey.unwrap_or_default().into(),
+                    hotkey: e
+                        .hotkey
+                        .as_deref()
+                        .map(crate::hotkeys::label)
+                        .unwrap_or_default()
+                        .into(),
                     mode: to_ui_mode(e.mode),
                     volume: e.volume,
                     playing: playing.contains(&id),

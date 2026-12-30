@@ -186,3 +186,86 @@ export component ConfirmDialog inherits Scrim {
         }
     }
 }
+
+export component HotkeyRecorder inherits Scrim {
+    in property <string> title;
+    in property <string> keys;
+    in property <int> status-kind;
+    in property <string> status;
+    in property <bool> replace;
+    in property <bool> available: true;
+    callback confirm();
+    callback cancel();
+    callback clear();
+    fs := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => { return accept; }
+        key-released(event) => { return accept; }
+    }
+    Panel {
+        width: min(420px, root.width - 40px);
+        height: body.preferred-height;
+        body := VerticalLayout {
+            padding: Theme.s5;
+            spacing: Theme.s4;
+            Text {
+                text: root.title;
+                color: Theme.ink;
+                font-size: Theme.type-title;
+                font-weight: 700;
+                overflow: elide;
+            }
+            Text {
+                text: root.available ? @tr("Press up to 5 keys at the same time. Enter saves, Esc cancels.")
+                    : @tr("Global hotkeys are not available on this system.");
+                color: Theme.muted;
+                font-size: Theme.type-body;
+                wrap: word-wrap;
+            }
+            Rectangle {
+                height: 56px;
+                border-radius: Theme.r-md;
+                border-width: 1px;
+                border-color: Theme.line-strong;
+                background: Theme.key;
+                Text {
+                    text: root.keys == "" ? @tr("No keys") : root.keys;
+                    color: root.keys == "" ? Theme.faint : Theme.ink;
+                    font-family: Theme.mono;
+                    font-size: Theme.type-title;
+                    overflow: elide;
+                }
+            }
+            if root.status != "": Rectangle {
+                border-radius: Theme.r-md;
+                background: root.status-kind == 3 ? Theme.error-soft : root.status-kind == 2 ? Theme.amber-soft : Theme.play-soft;
+                height: msg.preferred-height + 2 * Theme.s2;
+                msg := Text {
+                    x: Theme.s3;
+                    width: parent.width - 2 * Theme.s3;
+                    text: root.status;
+                    color: Theme.ink;
+                    font-size: Theme.type-body;
+                    wrap: word-wrap;
+                }
+            }
+            HorizontalLayout {
+                spacing: Theme.s2;
+                Button {
+                    text: @tr("Clear");
+                    clicked => { root.clear(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Button {
+                    text: @tr("Cancel");
+                    clicked => { root.cancel(); }
+                }
+                Button {
+                    text: root.replace ? @tr("Replace") : @tr("Save");
+                    primary: true;
+                    clicked => { root.confirm(); }
+                }
+            }
+        }
+    }
+}
