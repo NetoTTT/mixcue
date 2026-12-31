@@ -13,6 +13,7 @@ pub struct Settings {
     #[serde(skip_serializing)]
     pub mic_volume: Option<f32>,
     pub hear_myself: bool,
+    pub hear_sounds: bool,
     pub monitor_output: Option<String>,
     pub rename_mic_dismissed: bool,
     pub rename_mic_done: bool,
@@ -30,6 +31,7 @@ impl Default for Settings {
             auto_gain: true,
             mic_volume: None,
             hear_myself: false,
+            hear_sounds: false,
             monitor_output: None,
             rename_mic_dismissed: false,
             rename_mic_done: false,
@@ -100,6 +102,7 @@ mod tests {
             auto_gain: false,
             mic_volume: None,
             hear_myself: true,
+            hear_sounds: true,
             monitor_output: Some("Headphones".into()),
             rename_mic_dismissed: true,
             rename_mic_done: true,

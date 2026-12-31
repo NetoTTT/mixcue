@@ -7,8 +7,9 @@ use crate::gain::{Agc, Limiter};
 use crate::mixer::{Mixer, Playback, Span, MAX_VOICES};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample, StreamConfig, SupportedStreamConfig};
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub enum Command {
     Play {
@@ -32,6 +33,10 @@ pub enum Command {
     MicGain(f32),
     AutoGain(bool),
     Monitor(Option<rtrb::Producer<f32>>),
+    MonitorMix {
+        mic: bool,
+        sounds: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -79,15 +84,87 @@ pub struct Engine {
     pub output_rate: u32,
     pub stats: Arc<Stats>,
     pub playback: Arc<Playback>,
+    heartbeat: Arc<AtomicU64>,
+    errors_seen: u32,
+    mic_watch: Progress,
+    out_watch: Progress,
+    jammed: bool,
+}
+
+const STALL: Duration = Duration::from_secs(2);
+const OUTPUT_STALL: Duration = Duration::from_millis(1500);
+
+/// Wait before the next rebuild after `n` rebuilds in a row.
+pub fn rebuild_delay(n: u32) -> Duration {
+    Duration::from_secs(1u64 << n.min(5)).min(Duration::from_secs(30))
+}
+
+/// Tracks a counter that should keep moving and reports when it has stood still too long.
+#[derive(Clone, Copy, Debug)]
+pub struct Progress {
+    last: u64,
+    since: Instant,
+}
+
+impl Progress {
+    pub fn new(now: Instant) -> Self {
+        Self {
+            last: 0,
+            since: now,
+        }
+    }
+
+    pub fn stale(&mut self, value: u64, now: Instant, limit: Duration) -> bool {
+        if value != self.last {
+            self.last = value;
+            self.since = now;
+        }
+        now.duration_since(self.since) >= limit
+    }
 }
 
 impl Engine {
-    pub fn send(&mut self, cmd: Command) {
-        let _ = self.commands.push(cmd);
+    /// True when a stream reported an error, the mic or the output stopped running for a
+    /// while, or the command queue jammed, meaning the engine has to be rebuilt.
+    pub fn stalled(&mut self) -> bool {
+        let errors = self.stats.stream_errors.load(Ordering::Relaxed);
+        let beat = self.heartbeat.load(Ordering::Relaxed);
+        let blocks = self.playback.blocks.load(Ordering::Acquire);
+        let now = Instant::now();
+        let mic = self.mic_watch.stale(beat, now, STALL);
+        let out = self.out_watch.stale(blocks, now, OUTPUT_STALL);
+        if errors != self.errors_seen {
+            self.errors_seen = errors;
+            return true;
+        }
+        self.jammed || mic || out
     }
 
-    /// Plays what friends hear on `device` (name prefix, None for the default output).
-    pub fn start_monitor(&mut self, device: Option<&str>) -> Result<(), EngineError> {
+    pub fn set_monitor_mix(&mut self, mic: bool, sounds: bool) {
+        self.send(Command::MonitorMix { mic, sounds });
+    }
+
+    /// False when the audio thread is not taking commands; the engine then reports stalled.
+    pub fn send(&mut self, cmd: Command) -> bool {
+        self.try_send(cmd).is_ok()
+    }
+
+    pub fn try_send(&mut self, cmd: Command) -> Result<(), Command> {
+        let r = self
+            .commands
+            .push(cmd)
+            .map_err(|rtrb::PushError::Full(c)| c);
+        self.jammed |= r.is_err();
+        r
+    }
+
+    /// Plays the mic, the sounds, or both on `device` (name prefix, None for the default output).
+    pub fn start_monitor(
+        &mut self,
+        device: Option<&str>,
+        mic: bool,
+        sounds: bool,
+    ) -> Result<(), EngineError> {
         self.stop_monitor();
         let host = cpal::default_host();
         let dev = match device {
@@ -109,9 +186,10 @@ impl Engine {
             ctx,
             self.stats.clone()
         )?;
-        self.commands
-            .push(Command::Monitor(Some(tx)))
-            .map_err(|_| EngineError::Stream("audio engine is not responding".into()))?;
+        self.set_monitor_mix(mic, sounds);
+        if !self.send(Command::Monitor(Some(tx))) {
+            return Err(EngineError::Stream("audio engine is not responding".into()));
+        }
         stream.play().map_err(stream_err)?;
         self.monitor = Some(stream);
         Ok(())
@@ -119,7 +197,7 @@ impl Engine {
 
     pub fn stop_monitor(&mut self) {
         if self.monitor.take().is_some() {
-            let _ = self.commands.push(Command::Monitor(None));
+            self.send(Command::Monitor(None));
         }
         while self.retired.pop().is_ok() {}
     }
@@ -260,8 +338,20 @@ fn stream_config(cfg: &SupportedStreamConfig) -> StreamConfig {
     c
 }
 
+/// Replaces NaN and infinities with silence and bounds runaway values, so one bad sample from a
+/// driver cannot poison filter state for good.
+#[inline]
+pub(crate) fn sanitize(s: f32) -> f32 {
+    if s.is_finite() {
+        s.clamp(-4.0, 4.0)
+    } else {
+        0.0
+    }
+}
+
 struct InputCtx {
     tx: rtrb::Producer<f32>,
+    heartbeat: Arc<AtomicU64>,
     stats: Arc<Stats>,
     downmix: Downmix,
     scratch: Box<[f32]>,
@@ -274,6 +364,7 @@ impl InputCtx {
         T: SizedSample,
         f32: FromSample<T>,
     {
+        self.heartbeat.fetch_add(1, Ordering::Relaxed);
         let ch = self.channels;
         let per = self.scratch.len() / ch * ch;
         for block in data.chunks(per) {
@@ -282,6 +373,9 @@ impl InputCtx {
                 *d = (*s).to_sample::<f32>();
             }
             self.downmix.update(buf, ch);
+            for d in buf.iter_mut() {
+                *d = sanitize(*d);
+            }
             for frame in buf.chunks_exact(ch) {
                 let s = self.downmix.frame(frame);
                 if self.tx.push(s).is_err() {
@@ -299,6 +393,11 @@ struct OutputCtx {
     mixer: Mixer,
     playback: Arc<Playback>,
     mono: Box<[f32]>,
+    mic_copy: Box<[f32]>,
+    sounds: Box<[f32]>,
+    monitor_mic: bool,
+    monitor_sounds: bool,
+    monitor_limiter: Limiter,
     mic_gain: f32,
     agc: Agc,
     auto_gain: bool,
@@ -339,6 +438,10 @@ impl OutputCtx {
                     }
                     self.auto_gain = on;
                 }
+                Command::MonitorMix { mic, sounds } => {
+                    self.monitor_mic = mic;
+                    self.monitor_sounds = sounds;
+                }
                 Command::Monitor(tx) => {
                     if let Some(old) = std::mem::replace(&mut self.monitor, tx) {
                         let _ = self.retired.push(old);
@@ -349,17 +452,33 @@ impl OutputCtx {
         let ch = self.channels;
         for block in data.chunks_mut(self.mono.len() * ch) {
             let mono = &mut self.mono[..block.len() / ch];
+            let n = mono.len();
             self.mic.process(&mut self.rx, mono, self.mic_gain);
             if self.auto_gain {
                 self.agc.process(mono);
             }
+            for s in mono.iter_mut() {
+                *s = sanitize(*s);
+            }
             self.mic_level.raise(peak(mono));
-            self.mixer.mix_into(mono);
+            let sounds = &mut self.sounds[..n];
+            sounds.fill(0.0);
+            self.mixer.mix_into(sounds);
+            if let Some(tx) = &mut self.monitor {
+                let copy = &mut self.mic_copy[..n];
+                for ((c, m), x) in copy.iter_mut().zip(mono.iter()).zip(sounds.iter()) {
+                    let mic = if self.monitor_mic { *m } else { 0.0 };
+                    let snd = if self.monitor_sounds { *x } else { 0.0 };
+                    *c = sanitize(mic + snd);
+                }
+                self.monitor_limiter.process(copy);
+                feed(tx, copy);
+            }
+            for (m, x) in mono.iter_mut().zip(sounds.iter()) {
+                *m = sanitize(*m + *x);
+            }
             self.limiter.process(mono);
             self.level.raise(peak(mono));
-            if let Some(tx) = &mut self.monitor {
-                feed(tx, mono);
-            }
             for (frame, s) in block.chunks_exact_mut(ch).zip(mono.iter()) {
                 frame.fill((*s).to_sample::<T>());
             }
@@ -633,8 +752,10 @@ pub fn start(opts: Options) -> Result<Engine, EngineError> {
     let (cmd_tx, cmd_rx) = rtrb::RingBuffer::<Command>::new(256);
     let (retired_tx, retired_rx) = rtrb::RingBuffer::<rtrb::Producer<f32>>::new(16);
 
+    let heartbeat = Arc::new(AtomicU64::new(0));
     let in_ctx = InputCtx {
         tx: mic_tx,
+        heartbeat: heartbeat.clone(),
         stats: stats.clone(),
         downmix: {
             let mut d = Downmix::default();
@@ -651,6 +772,11 @@ pub fn start(opts: Options) -> Result<Engine, EngineError> {
         mixer: Mixer::with_capacity(MAX_VOICES),
         playback: playback.clone(),
         mono: vec![0.0; BLOCK].into(),
+        mic_copy: vec![0.0; BLOCK].into(),
+        sounds: vec![0.0; BLOCK].into(),
+        monitor_mic: false,
+        monitor_sounds: false,
+        monitor_limiter: Limiter::new(out_rate),
         mic_gain,
         agc: Agc::new(out_rate),
         auto_gain,
@@ -685,13 +811,39 @@ pub fn start(opts: Options) -> Result<Engine, EngineError> {
         output_rate: out_rate,
         stats,
         playback,
+        heartbeat,
+        errors_seen: 0,
+        mic_watch: Progress::new(Instant::now()),
+        out_watch: Progress::new(Instant::now()),
+        jammed: false,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{feed, MonitorCtx};
+    use super::{feed, rebuild_delay, MonitorCtx, Progress};
     use cpal::Sample;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn rebuild_delay_backs_off_to_a_cap() {
+        assert_eq!(rebuild_delay(0), Duration::from_secs(1));
+        assert_eq!(rebuild_delay(3), Duration::from_secs(8));
+        assert_eq!(rebuild_delay(5), Duration::from_secs(30));
+        assert_eq!(rebuild_delay(40), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn progress_goes_stale_only_when_the_counter_stops() {
+        let t0 = Instant::now();
+        let limit = Duration::from_millis(1500);
+        let mut p = Progress::new(t0);
+        assert!(!p.stale(0, t0 + Duration::from_millis(1000), limit));
+        assert!(!p.stale(5, t0 + Duration::from_millis(1600), limit));
+        assert!(!p.stale(5, t0 + Duration::from_millis(3000), limit));
+        assert!(p.stale(5, t0 + Duration::from_millis(3200), limit));
+        assert!(!p.stale(6, t0 + Duration::from_millis(3300), limit));
+    }
 
     #[test]
     fn monitor_follows_the_mix_across_rates() {

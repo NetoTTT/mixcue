@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type Clip = (u32, Arc<[f32]>);
 type PreviewPcm = (String, u32, Arc<[f32]>);
@@ -43,6 +43,15 @@ thread_local! {
     static PREVIEW_TICK: RefCell<u64> = const { RefCell::new(0) };
     static PREVIEW_PCM: RefCell<Option<PreviewPcm>> = const { RefCell::new(None) };
     static PREVIEW_CLOCK: slint::Timer = slint::Timer::default();
+    static LEVELS: RefCell<Option<Levels>> = const { RefCell::new(None) };
+    static REBUILDS: RefCell<Rebuilds> = RefCell::new(Rebuilds::default());
+}
+
+#[derive(Default)]
+struct Rebuilds {
+    pending: bool,
+    streak: u32,
+    last: Option<Instant>,
 }
 
 fn save_settings(f: impl FnOnce(&mut Settings)) {
@@ -87,23 +96,123 @@ fn fill_outputs(ui: &AppWindow) -> Option<mixcue_platform::OutputDevice> {
 }
 
 fn set_monitor(ui: &AppWindow, device: Option<mixcue_platform::OutputDevice>) {
-    let on = SETTINGS.with(|s| s.borrow().hear_myself);
+    let (mic, sounds) = SETTINGS.with(|s| {
+        let s = s.borrow();
+        (s.hear_myself, s.hear_sounds)
+    });
     let result = ENGINE.with(|e| {
         let mut e = e.borrow_mut();
         let e = e.as_mut()?;
-        if !on {
+        if !mic && !sounds {
             e.stop_monitor();
             return None;
         }
         let d = device?;
-        let r = mixcue_platform::with_monitor_output(&d.id, |dev| e.start_monitor(dev));
+        let r =
+            mixcue_platform::with_monitor_output(&d.id, |dev| e.start_monitor(dev, mic, sounds));
         Some(r.map_err(|err| (d.name, err.to_string())))
     });
     if let Some(Err((name, err))) = result {
         ui.set_hear_myself(false);
-        save_settings(|s| s.hear_myself = false);
-        ui.set_notice(i18n::trf("Could not play your voice on {}: {}", &[&name, &err]).into());
+        ui.set_hear_sounds(false);
+        save_settings(|s| {
+            s.hear_myself = false;
+            s.hear_sounds = false;
+        });
+        let text = if mic {
+            "Could not play your voice on {}: {}"
+        } else {
+            "Could not play sounds on {}: {}"
+        };
+        ui.set_notice(i18n::trf(text, &[&name, &err]).into());
     }
+}
+
+fn monitor_wanted() -> bool {
+    SETTINGS.with(|s| {
+        let s = s.borrow();
+        s.hear_myself || s.hear_sounds
+    })
+}
+
+fn clear_playing(ui: &AppWindow) {
+    STARTED.with(|s| s.borrow_mut().clear());
+    with_sounds(ui, |model| {
+        for i in 0..model.row_count() {
+            let mut s = model.row_data(i).unwrap();
+            if s.playing {
+                s.playing = false;
+                s.progress = 0.0;
+                model.set_row_data(i, s);
+            }
+        }
+    });
+}
+
+/// Rebuilds the audio engine when its streams died (device lost, audio service restarted,
+/// sleep) or retries a failed start, reopening the same selected microphone.
+fn watchdog(ui: &AppWindow, ticks: u32) {
+    let stalled = match ENGINE.with(|e| e.borrow_mut().as_mut().map(Engine::stalled)) {
+        Some(s) => s,
+        None => ticks.is_multiple_of(8),
+    };
+    let due = REBUILDS.with(|r| {
+        let mut r = r.borrow_mut();
+        r.pending |= stalled;
+        r.pending
+    });
+    if due {
+        rebuild_engine(ui);
+    }
+}
+
+/// Restarts the engine on the same devices unless the backoff says to wait; true when it
+/// is running again.
+fn rebuild_engine(ui: &AppWindow) -> bool {
+    if ui.get_renaming() {
+        return false;
+    }
+    let Some(mic) = MIC.with(|m| m.borrow().clone()) else {
+        return false;
+    };
+    if !matches!(mic, VirtualMic::Ready { .. }) {
+        return false;
+    }
+    let Some(level) = LEVELS.with(|l| l.borrow().clone()) else {
+        return false;
+    };
+    let now = Instant::now();
+    let allowed = REBUILDS.with(|r| {
+        let mut r = r.borrow_mut();
+        if let Some(last) = r.last {
+            let since = now.duration_since(last);
+            if since < engine::rebuild_delay(r.streak) {
+                r.pending = true;
+                return false;
+            }
+            r.streak = if since < Duration::from_secs(30) {
+                r.streak + 1
+            } else {
+                0
+            };
+        }
+        r.last = Some(now);
+        r.pending = false;
+        true
+    });
+    if !allowed {
+        return false;
+    }
+    let had_engine = ENGINE.with(|e| e.borrow_mut().take()).is_some();
+    clear_playing(ui);
+    let ok = start_engine(ui, &mic, &level);
+    if !ok {
+        REBUILDS.with(|r| r.borrow_mut().pending = true);
+        if had_engine {
+            ui.set_notice(tr("Audio stopped and could not restart. Trying again...").into());
+        }
+    }
+    ok
 }
 
 #[derive(Clone, Default)]
@@ -112,14 +221,15 @@ struct Levels {
     mic: engine::Level,
 }
 
-fn start_engine(ui: &AppWindow, mic: &VirtualMic, level: &Levels) {
+fn start_engine(ui: &AppWindow, mic: &VirtualMic, level: &Levels) -> bool {
+    LEVELS.with(|l| *l.borrow_mut() = Some(level.clone()));
     let VirtualMic::Ready {
         output,
         exclude_inputs,
         ..
     } = mic
     else {
-        return;
+        return false;
     };
     let exclude: Vec<&str> = exclude_inputs.iter().map(String::as_str).collect();
     let (input, gain_db, auto_gain) = SETTINGS.with(|s| {
@@ -139,12 +249,16 @@ fn start_engine(ui: &AppWindow, mic: &VirtualMic, level: &Levels) {
         Ok(e) => {
             ui.set_status(SharedString::new());
             ENGINE.with(|s| *s.borrow_mut() = Some(e));
-            if SETTINGS.with(|s| s.borrow().hear_myself) {
+            if monitor_wanted() {
                 let device = fill_outputs(ui);
                 set_monitor(ui, device);
             }
+            true
         }
-        Err(e) => ui.set_status(i18n::trf("Audio could not start: {}", &[&e.to_string()]).into()),
+        Err(e) => {
+            ui.set_status(i18n::trf("Audio could not start: {}", &[&e.to_string()]).into());
+            false
+        }
     }
 }
 
@@ -295,7 +409,14 @@ fn decode_error_text(e: &DecodeError) -> String {
 }
 
 fn send(cmd: Command) -> bool {
-    ENGINE.with(|e| e.borrow_mut().as_mut().map(|e| e.send(cmd)).is_some())
+    ENGINE.with(|e| e.borrow_mut().as_mut().is_some_and(|e| e.send(cmd)))
+}
+
+fn try_send(cmd: Command) -> Result<(), Command> {
+    ENGINE.with(|e| match e.borrow_mut().as_mut() {
+        Some(e) => e.try_send(cmd),
+        None => Err(cmd),
+    })
 }
 
 fn engine_rate() -> Option<u32> {
@@ -555,9 +676,15 @@ fn start_voice(ui: &AppWindow, id: i32, command: impl FnOnce(f32) -> Command) {
         let Some(volume) = model.iter().find(|s| s.id == id).map(|s| s.volume) else {
             return;
         };
-        let blocks = playback_blocks();
-        if !send(command(volume)) {
-            return;
+        let mut blocks = playback_blocks();
+        if let Err(cmd) = try_send(command(volume)) {
+            if !rebuild_engine(ui) {
+                return;
+            }
+            blocks = playback_blocks();
+            if try_send(cmd).is_err() {
+                return;
+            }
         }
         STARTED.with(|s| s.borrow_mut().insert(id, blocks));
         overlay::poke(true);
@@ -682,6 +809,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_mic_gain_text(gain::db_label(s.mic_gain_db).into());
         ui.set_auto_gain(s.auto_gain);
         ui.set_hear_myself(s.hear_myself);
+        ui.set_hear_sounds(s.hear_sounds);
     });
     show_mic(&ui, &mixcue_platform::ensure_virtual_mic(), &level);
     ui.set_overlay_available(overlay::available());
@@ -832,7 +960,22 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_hear_myself_toggled(move |on| {
         let Some(ui) = weak.upgrade() else { return };
         save_settings(|s| s.hear_myself = on);
-        let device = if on { fill_outputs(&ui) } else { None };
+        let device = if monitor_wanted() {
+            fill_outputs(&ui)
+        } else {
+            None
+        };
+        set_monitor(&ui, device);
+    });
+    let weak = ui.as_weak();
+    ui.on_hear_sounds_toggled(move |on| {
+        let Some(ui) = weak.upgrade() else { return };
+        save_settings(|s| s.hear_sounds = on);
+        let device = if monitor_wanted() {
+            fill_outputs(&ui)
+        } else {
+            None
+        };
         set_monitor(&ui, device);
     });
     let weak = ui.as_weak();
@@ -965,11 +1108,14 @@ fn main() -> Result<(), slint::PlatformError> {
     let idle = slint::Timer::default();
     let weak = ui.as_weak();
     let f = fast.clone();
+    let mut ticks = 0u32;
     idle.start(
         slint::TimerMode::Repeated,
         Duration::from_millis(250),
         move || {
             let Some(ui) = weak.upgrade() else { return };
+            ticks = ticks.wrapping_add(1);
+            watchdog(&ui, ticks);
             let watching = ENGINE.with(|e| e.borrow().is_some())
                 && SETTINGS.with(|s| {
                     let s = s.borrow();

@@ -54,6 +54,11 @@ impl Resampler {
         }
     }
 
+    pub fn reset(&mut self) {
+        self.hist = [0.0; 2 * TAPS];
+        self.frac = 0.0;
+    }
+
     pub fn base_step(&self) -> f64 {
         self.step
     }
@@ -340,8 +345,12 @@ impl MicPath {
             }
             self.control(fill, out.len());
         }
-        if self.volume.is_nan() {
+        let volume = if volume.is_finite() { volume } else { 0.0 };
+        if !self.volume.is_finite() {
             self.volume = volume;
+        }
+        if !self.rs.frac.is_finite() {
+            self.rs.reset();
         }
         let step = self.rs.base_step() * (1.0 + self.adjust);
         for o in out.iter_mut() {
@@ -370,11 +379,13 @@ impl MicPath {
                 continue;
             }
             let (primed, last) = (&mut self.primed, &mut self.last);
+            let sane = |s: f32| if s.is_finite() { s } else { 0.0 };
             let mut starved = false;
             let s = self.rs.next(step, || {
                 if *primed {
                     match rx.pop() {
                         Ok(s) => {
+                            let s = sane(s);
                             *last = s;
                             return s;
                         }
@@ -392,7 +403,14 @@ impl MicPath {
                 self.target = (self.target * 1.25).min(self.base_target * 4.0);
                 self.stable = 0.0;
             }
-            *o = s * self.gain * self.volume;
+            let v = s * self.gain * self.volume;
+            *o = if v.is_finite() {
+                v
+            } else {
+                self.rs.reset();
+                self.last = 0.0;
+                0.0
+            };
         }
     }
 }
@@ -643,6 +661,36 @@ mod tests {
             (prev - 0.4).abs() < 1e-6,
             "left single mode at -20 dB: {prev}"
         );
+    }
+
+    #[test]
+    fn mic_path_survives_nan_and_restarts_after_stall() {
+        let stats = Arc::new(Stats::default());
+        let mut path = MicPath::new(48000, 48000, stats);
+        let (mut tx, mut rx) = rtrb::RingBuffer::<f32>::new(48000);
+        let mut out = vec![0.0f32; 480];
+        for i in 0..400 {
+            for k in 0..480 {
+                let v = if i == 50 && k < 10 { f32::NAN } else { 0.25 };
+                let _ = tx.push(v);
+            }
+            path.process(&mut rx, &mut out, 1.0);
+            assert!(out.iter().all(|s| s.is_finite()));
+        }
+        assert!((out[479] - 0.25).abs() < 0.01, "level {}", out[479]);
+        for _ in 0..300 {
+            path.process(&mut rx, &mut out, 1.0);
+        }
+        assert_eq!(out[479], 0.0);
+        for i in 0..300 {
+            for _ in 0..480 {
+                let _ = tx.push(0.25);
+            }
+            let volume = if i % 2 == 0 { f32::NAN } else { 1.0 };
+            path.process(&mut rx, &mut out, volume);
+        }
+        assert!(out.iter().all(|s| s.is_finite()));
+        assert!(out[479].abs() > 0.1, "level {}", out[479]);
     }
 
     #[test]

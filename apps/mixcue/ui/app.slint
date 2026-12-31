@@ -93,6 +93,7 @@ export component AppWindow inherits Window {
     in property <float> mic-level;
     in-out property <bool> auto-gain: true;
     in-out property <bool> hear-myself;
+    in-out property <bool> hear-sounds;
     in property <[string]> outputs;
     in property <int> output-index: -1;
 
@@ -132,6 +133,7 @@ export component AppWindow inherits Window {
     callback mic-selected(int);
     callback mic-volume-changed(float);
     callback hear-myself-toggled(bool);
+    callback hear-sounds-toggled(bool);
     callback output-selected(int);
     callback auto-gain-toggled(bool);
     callback language-selected(int);
@@ -232,6 +234,7 @@ export component AppWindow inherits Window {
                         renaming: root.renaming;
                         auto-gain: root.auto-gain;
                         hear-myself: root.hear-myself;
+                        hear-sounds: root.hear-sounds;
                         outputs: root.outputs;
                         output-index: root.output-index;
                         default-mic: root.default-mic;
@@ -396,6 +399,8 @@ export component AppWindow inherits Window {
                 mic-volume: root.mic-volume;
                 mic-gain-text: root.mic-gain-text;
                 mic-level: root.mic-level;
+                hear-sounds: root.hear-sounds;
+                hear-sounds-toggled(on) => { root.hear-sounds = on; root.hear-sounds-toggled(on); }
                 mic-selected(i) => { root.mic-selected(i); }
                 mic-volume-changed(v) => { root.mic-volume = v; root.mic-volume-changed(v); }
                 stop-all => { root.stop-all(); }

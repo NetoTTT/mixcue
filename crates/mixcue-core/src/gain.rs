@@ -119,6 +119,7 @@ impl Agc {
     }
 
     fn update(&mut self, ms: f32) {
+        let ms = if ms.is_finite() { ms.max(0.0) } else { 0.0 };
         let k = if ms > self.env {
             self.env_rise
         } else {
@@ -132,7 +133,7 @@ impl Agc {
         if block_db < self.floor_db {
             self.floor_db = block_db.max(-100.0);
         } else {
-            self.floor_db += self.floor_rise;
+            self.floor_db = (self.floor_db + self.floor_rise).min(0.0);
         }
         let level = 10.0 * self.env.max(1e-12).log10();
         let speech = block_db >= self.gate_db && block_db >= self.floor_db + self.floor_margin;
@@ -144,6 +145,9 @@ impl Agc {
             self.gain_db += self.boost * (want - self.gain_db);
         }
         self.gain_target = 10f32.powf(self.gain_db / 20.0);
+        if !(self.env.is_finite() && self.gain_db.is_finite() && self.floor_db.is_finite()) {
+            self.reset();
+        }
     }
 
     pub fn process(&mut self, buf: &mut [f32]) {
@@ -156,6 +160,9 @@ impl Agc {
                 self.count = 0;
             }
             self.gain += (self.gain_target - self.gain) * self.smooth;
+            if !self.gain.is_finite() {
+                self.reset();
+            }
             *s *= self.gain;
         }
     }
@@ -202,6 +209,12 @@ impl Limiter {
 
     pub fn process(&mut self, buf: &mut [f32]) {
         for s in buf {
+            if !s.is_finite() {
+                *s = 0.0;
+            }
+            if !self.env.is_finite() {
+                self.env = 0.0;
+            }
             let a = s.abs();
             if a > self.env {
                 self.env = a;
@@ -404,6 +417,67 @@ mod tests {
             prev = y;
             db += 0.01;
         }
+    }
+
+    #[test]
+    fn agc_recovers_from_non_finite_input() {
+        let rate = 48000;
+        let mut agc = Agc::new(rate);
+        let mut bad = [f32::NAN, f32::INFINITY, 0.1, f32::NEG_INFINITY];
+        agc.process(&mut bad);
+        let mut buf = [0.0f32; 480];
+        for _ in 0..10 {
+            agc.process(&mut buf);
+        }
+        assert!(agc.gain_db().is_finite());
+        let mut tone: Vec<f32> = (0..4800)
+            .map(|i| 0.1 * (2.0 * PI * 300.0 * i as f32 / rate as f32).sin())
+            .collect();
+        agc.process(&mut tone);
+        assert!(tone.iter().all(|s| s.is_finite()));
+        assert!(rms_db(&tone[2400..]) > -40.0);
+    }
+
+    #[test]
+    fn agc_gate_reopens_after_long_silence() {
+        let rate = 48000;
+        let mut agc = Agc::new(rate);
+        let mut silent = [0.0f32; 480];
+        for _ in 0..30000 {
+            agc.process(&mut silent);
+        }
+        assert!(agc.floor_db <= 0.0 && agc.floor_db.is_finite());
+        let amp = db_to_lin(-40.0) * std::f32::consts::SQRT_2;
+        let mut n = 0usize;
+        let mut buf = [0.0f32; 480];
+        for _ in 0..600 {
+            for b in buf.iter_mut() {
+                *b = amp * (2.0 * PI * 300.0 * n as f32 / rate as f32).sin();
+                n += 1;
+            }
+            agc.process(&mut buf);
+        }
+        assert!(agc.gain_db() > 6.0, "gain {}", agc.gain_db());
+        let mut loud = [0.5f32; 4800];
+        for _ in 0..200 {
+            agc.process(&mut loud);
+        }
+        for _ in 0..30000 {
+            agc.process(&mut silent);
+        }
+        assert!(agc.floor_db <= 0.0);
+    }
+
+    #[test]
+    fn limiter_recovers_from_non_finite_input() {
+        let mut lim = Limiter::new(48000);
+        let mut bad = [f32::NAN, f32::INFINITY, 0.2];
+        lim.process(&mut bad);
+        assert!(bad.iter().all(|s| s.is_finite()));
+        let mut buf = [0.25f32; 48000];
+        lim.process(&mut buf);
+        assert!(buf.iter().all(|s| s.is_finite()));
+        assert!((buf[47999] - 0.25).abs() < 1e-3);
     }
 
     #[test]
