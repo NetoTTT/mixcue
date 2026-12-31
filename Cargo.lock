@@ -2540,7 +2540,7 @@ dependencies = [
 
 [[package]]
 name = "mixcue"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "mixcue-core",
  "mixcue-platform",
@@ -2553,7 +2553,7 @@ dependencies = [
 
 [[package]]
 name = "mixcue-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cpal",
  "rtrb",
@@ -2565,7 +2565,7 @@ dependencies = [
 
 [[package]]
 name = "mixcue-platform"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cpal",
  "mixcue-core",

@@ -1,5 +1,20 @@
 [
   {
+    "title": "Overlay, clips and hotkeys",
+    "version": "0.2.0",
+    "date": "2026-12-30",
+    "changes": [
+      "Overlay showing what is playing, following the active monitor, with size, opacity and modes",
+      "Non-destructive trim and clips with a waveform editor, zoom, pan and preview",
+      "Sounds up to 1 hour, streamed from disk",
+      "Global hotkeys with 1 to 5 key chords, hold, toggle and one-shot, and conflict detection",
+      "Stop all and Hear myself hotkeys, plus a Hear sounds toggle",
+      "Fixes: mic capture stopping, audio output recovering automatically, language picker, grid pad layout",
+      "Fixes: device rename restarts Windows Audio, banner no longer reappears, transparent release icon",
+      "Site rebuilt as plain HTML"
+    ]
+  },
+  {
     "title": "First release",
     "version": "0.1.0",
     "date": "2026-12-28",
