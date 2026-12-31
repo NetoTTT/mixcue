@@ -20,6 +20,10 @@ pub struct Settings {
     pub language: String,
     pub overlay: OverlaySettings,
     pub hotkeys: GlobalHotkeys,
+    pub update_auto_check: bool,
+    pub update_skip_version: Option<String>,
+    pub update_last_check: Option<u64>,
+    pub update_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -47,6 +51,10 @@ impl Default for Settings {
             language: "auto".into(),
             overlay: OverlaySettings::default(),
             hotkeys: GlobalHotkeys::default(),
+            update_auto_check: true,
+            update_skip_version: None,
+            update_last_check: None,
+            update_url: None,
         }
     }
 }
@@ -135,6 +143,10 @@ mod tests {
                 toggle_monitor: None,
                 log: true,
             },
+            update_auto_check: false,
+            update_skip_version: Some("0.3.0".into()),
+            update_last_check: Some(1_767_225_600),
+            update_url: Some("http://127.0.0.1:8000/version.json".into()),
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
     }
@@ -146,6 +158,9 @@ mod tests {
         assert!(partial.default_mic);
         assert_eq!(partial.mic_gain_db, 0.0);
         assert!(partial.auto_gain);
+        assert!(partial.update_auto_check);
+        assert_eq!(partial.update_skip_version, None);
+        assert_eq!(partial.update_last_check, None);
     }
 
     #[test]
