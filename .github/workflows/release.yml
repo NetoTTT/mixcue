@@ -49,6 +49,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libasound2-dev pkg-config cmake libfuse2 file desktop-file-utils patchelf squashfs-tools
       - run: cargo build --release --locked -p mixcue
+        env:
+          MIXCUE_REQUIRE_UPDATER_KEY: 1
       - name: Package
         working-directory: apps/mixcue
         run: |
@@ -102,15 +104,35 @@ jobs:
           ' CHANGELOG.md > notes.md
           [ -s notes.md ] || { echo "no CHANGELOG.md section for $V"; exit 1; }
           cat notes.md
+      - name: Checksums and signatures
+        working-directory: out
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.MIXCUE_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.MIXCUE_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || { echo "MIXCUE_SIGNING_PRIVATE_KEY secret missing"; exit 1; }
+          [ -n "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ] || { echo "MIXCUE_SIGNING_PRIVATE_KEY_PASSWORD secret missing"; exit 1; }
+          sha256sum -- * > ../SHA256SUMS
+          mv ../SHA256SUMS .
+          cat SHA256SUMS
+          for f in *.exe *.AppImage *.deb; do
+            [ -e "$f" ] || continue
+            npx --yes @tauri-apps/cli@2 signer sign "$f"
+            [ -s "$f.sig" ] || { echo "no signature for $f"; exit 1; }
+          done
+          ls -l
       - uses: softprops/action-gh-release@v2
         with:
           name: MixCue ${{ github.ref_name }}
           body_path: notes.md
           files: out/*
-          draft: false
+          draft: true
           prerelease: false
-          make_latest: true
           fail_on_unmatched_files: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
 
   pages:
     needs: release
