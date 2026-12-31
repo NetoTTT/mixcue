@@ -10,6 +10,7 @@ pub mod mixer;
 pub mod overlay;
 pub mod settings;
 pub mod stream;
+pub mod updater;
 pub mod wave;
 
 pub use config::{Config, Sound, TriggerMode};
