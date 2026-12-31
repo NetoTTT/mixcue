@@ -44,7 +44,7 @@ impl Default for Settings {
             auto_gain: true,
             mic_volume: None,
             hear_myself: false,
-            hear_sounds: false,
+            hear_sounds: true,
             monitor_output: None,
             rename_mic_dismissed: false,
             rename_mic_done: false,
