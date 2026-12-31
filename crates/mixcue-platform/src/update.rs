@@ -75,6 +75,16 @@ pub fn check(url: &str, local: &str, kind: Kind) -> Result<Option<Update>, Updat
 }
 
 fn staging_root() -> PathBuf {
+    #[cfg(unix)]
+    {
+        let cache = std::env::var_os("XDG_CACHE_HOME")
+            .filter(|p| Path::new(p).is_absolute())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")));
+        if let Some(c) = cache {
+            return c.join("mixcue");
+        }
+    }
     std::env::temp_dir()
 }
 
@@ -121,7 +131,13 @@ pub fn download(
     let name = up.file_name().ok_or(UpdateError::NoAsset)?;
     let dir = staging_root().join(format!("{STAGING_PREFIX}{}", up.version));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir)?;
+    std::fs::create_dir_all(staging_root())?;
+    std::fs::create_dir(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    }
     let part = dir.join(format!("{name}.part"));
     let result = fetch(&asset.url, asset, &part, pubkey, progress);
     if let Err(e) = result {
@@ -190,7 +206,10 @@ fn reverify(path: &Path, up: &Update) -> Result<(), UpdateError> {
 
 pub fn apply(up: &Update, staged: &Path) -> Result<Applied, UpdateError> {
     match up.kind {
-        Kind::WindowsInstaller => run_installer(staged).map(|_| Applied::Restarting),
+        Kind::WindowsInstaller => {
+            reverify(staged, up)?;
+            run_installer(staged).map(|_| Applied::Restarting)
+        }
         Kind::WindowsPortable | Kind::LinuxAppImage => match self_target() {
             Some(target) => swap(up, staged, &target),
             None => hand_over(up, staged),
