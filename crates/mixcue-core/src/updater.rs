@@ -68,7 +68,9 @@ impl Update {
             && name
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'))
-            && [".exe", ".AppImage", ".deb"].iter().any(|e| name.ends_with(e));
+            && [".exe", ".AppImage", ".deb"]
+                .iter()
+                .any(|e| name.ends_with(e));
         ok.then(|| name.to_string())
     }
 }
@@ -133,7 +135,9 @@ fn parse_ver(v: &str) -> (u64, u64, u64, bool) {
         Some((c, p)) => (c, !p.is_empty()),
         None => (v, false),
     };
-    let mut it = core.split('.').map(|x| x.trim().parse::<u64>().unwrap_or(0));
+    let mut it = core
+        .split('.')
+        .map(|x| x.trim().parse::<u64>().unwrap_or(0));
     (
         it.next().unwrap_or(0),
         it.next().unwrap_or(0),
@@ -353,7 +357,9 @@ mod tests {
             assert!(u.asset.as_ref().unwrap().url.ends_with(end));
             assert!(u.file_name().unwrap().ends_with(end));
         }
-        let u = parse_manifest(&text, "0.2.0", Kind::Unknown).unwrap().unwrap();
+        let u = parse_manifest(&text, "0.2.0", Kind::Unknown)
+            .unwrap()
+            .unwrap();
         assert!(u.asset.is_none());
         assert_eq!(u.summary(), "Added");
         assert!(u.page.ends_with("v9.9.9"));
@@ -382,7 +388,8 @@ mod tests {
             parse_manifest(r#"{"notes":"x"}"#, "0.2.0", Kind::WindowsPortable),
             Err(UpdateError::BadManifest(_))
         ));
-        let insecure = manifest(json!({ "windows_portable": asset("http://example.invalid/a.exe") }));
+        let insecure =
+            manifest(json!({ "windows_portable": asset("http://example.invalid/a.exe") }));
         assert_eq!(
             parse_manifest(&insecure, "0.2.0", Kind::WindowsPortable),
             Err(UpdateError::InsecureUrl)
@@ -392,39 +399,63 @@ mod tests {
         let mut a = asset("https://example.invalid/a.exe");
         a["sha256"] = json!("abc");
         assert!(matches!(
-            parse_manifest(&manifest(json!({ "windows_portable": a })), "0.2.0", Kind::WindowsPortable),
+            parse_manifest(
+                &manifest(json!({ "windows_portable": a })),
+                "0.2.0",
+                Kind::WindowsPortable
+            ),
             Err(UpdateError::BadManifest(_))
         ));
         let mut a = asset("https://example.invalid/a.exe");
         a["size"] = json!(0);
         assert!(matches!(
-            parse_manifest(&manifest(json!({ "windows_portable": a })), "0.2.0", Kind::WindowsPortable),
+            parse_manifest(
+                &manifest(json!({ "windows_portable": a })),
+                "0.2.0",
+                Kind::WindowsPortable
+            ),
             Err(UpdateError::BadManifest(_))
         ));
         let mut a = asset("https://example.invalid/a.exe");
         a["size"] = json!(MAX_SIZE + 1);
         assert_eq!(
-            parse_manifest(&manifest(json!({ "windows_portable": a })), "0.2.0", Kind::WindowsPortable),
+            parse_manifest(
+                &manifest(json!({ "windows_portable": a })),
+                "0.2.0",
+                Kind::WindowsPortable
+            ),
             Err(UpdateError::TooLarge)
         );
         let mut a = asset("https://example.invalid/a.exe");
         a["signature"] = json!("");
         assert_eq!(
-            parse_manifest(&manifest(json!({ "windows_portable": a })), "0.2.0", Kind::WindowsPortable),
+            parse_manifest(
+                &manifest(json!({ "windows_portable": a })),
+                "0.2.0",
+                Kind::WindowsPortable
+            ),
             Err(UpdateError::NoSignature)
         );
         let mut a = asset("https://example.invalid/a.exe");
         a["sha256"] = json!(format!("sha256:{}", HASH.to_uppercase()));
-        let u = parse_manifest(&manifest(json!({ "windows_portable": a })), "0.2.0", Kind::WindowsPortable)
-            .unwrap()
-            .unwrap();
+        let u = parse_manifest(
+            &manifest(json!({ "windows_portable": a })),
+            "0.2.0",
+            Kind::WindowsPortable,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(u.asset.unwrap().sha256, HASH);
     }
 
     #[test]
     fn unsafe_file_names_are_refused() {
-        let text = manifest(json!({ "windows_portable": asset("https://example.invalid/..%2F/evil.bat") }));
-        let u = parse_manifest(&text, "0.2.0", Kind::WindowsPortable).unwrap().unwrap();
+        let text = manifest(
+            json!({ "windows_portable": asset("https://example.invalid/..%2F/evil.bat") }),
+        );
+        let u = parse_manifest(&text, "0.2.0", Kind::WindowsPortable)
+            .unwrap()
+            .unwrap();
         assert_eq!(u.file_name(), None);
     }
 

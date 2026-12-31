@@ -4,6 +4,7 @@ mod hotkeys;
 mod i18n;
 mod library;
 mod overlay;
+mod updates;
 
 slint::include_modules!();
 
@@ -869,6 +870,7 @@ fn main() -> Result<(), slint::PlatformError> {
     if let Some(code) = mixcue_platform::run_elevated_task(&args) {
         std::process::exit(code);
     }
+    mixcue_platform::update::wait_for_previous(&args);
     i18n::init();
     let ui = AppWindow::new()?;
     let language = SETTINGS.with(|s| s.borrow().language.clone());
@@ -1104,6 +1106,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
     hotkeys::setup(&ui);
+    updates::setup(&ui, &args);
 
     let fast = Rc::new(slint::Timer::default());
     let fast_weak = Rc::downgrade(&fast);

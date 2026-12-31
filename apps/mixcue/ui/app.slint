@@ -29,6 +29,15 @@ export component AppWindow inherits Window {
     in property <string> status;
     in property <string> vendor-name;
     in-out property <string> notice;
+    in property <string> app-version;
+    in property <int> upd-state;
+    in property <string> upd-text;
+    in property <string> upd-version;
+    in property <float> upd-progress;
+    in property <bool> upd-auto;
+    in property <bool> upd-in-place;
+    in property <string> upd-last-check;
+    in-out property <bool> upd-banner;
     in property <bool> rename-offer;
     in property <bool> renaming;
     in property <bool> renamable;
@@ -161,6 +170,12 @@ export component AppWindow inherits Window {
     callback overlay-adjust(bool);
     callback overlay-corner(int);
     callback overlay-screen-selected(int);
+    callback upd-check();
+    callback upd-install();
+    callback upd-skip();
+    callback upd-notes();
+    callback upd-dismiss();
+    callback upd-auto-toggled(bool);
 
     forward-focus: keys;
     keys := FocusScope {
@@ -236,6 +251,36 @@ export component AppWindow inherits Window {
                         action-clicked => { root.rename-mic(); }
                         dismissed => { root.rename-dismissed(); }
                     }
+                    if root.upd-banner && root.upd-state == 3: Banner {
+                        tone: Theme.play-soft;
+                        text: @tr("MixCue {} is available.", root.upd-version);
+                        action: root.upd-in-place ? @tr("Update now") : @tr("Download");
+                        secondary: @tr("Release notes");
+                        tertiary: @tr("Skip this version");
+                        dismissible: true;
+                        action-clicked => { root.upd-install(); }
+                        secondary-clicked => { root.upd-notes(); }
+                        tertiary-clicked => { root.upd-skip(); }
+                        dismissed => { root.upd-dismiss(); }
+                    }
+                    if root.upd-banner && root.upd-state == 4: Banner {
+                        tone: Theme.play-soft;
+                        text: root.upd-text + " " + Math.round(root.upd-progress * 100) + "%";
+                    }
+                    if root.upd-banner && root.upd-state == 6: Banner {
+                        tone: Theme.play-soft;
+                        text: root.upd-text;
+                        action: root.upd-in-place ? @tr("Restart to update") : "";
+                        dismissible: true;
+                        action-clicked => { root.upd-install(); }
+                        dismissed => { root.upd-dismiss(); }
+                    }
+                    if root.upd-banner && root.upd-state == 5: Banner {
+                        tone: Theme.error-soft;
+                        text: root.upd-text;
+                        dismissible: true;
+                        dismissed => { root.upd-dismiss(); }
+                    }
                     if root.notice != "": Banner {
                         text: root.notice;
                         dismissible: true;
@@ -270,6 +315,17 @@ export component AppWindow inherits Window {
                         monitor-hotkey: root.monitor-hotkey;
                         hotkey-diagnostic: root.hotkey-diagnostic;
                         hotkey-log: root.hotkey-log;
+                        app-version: root.app-version;
+                        upd-state: root.upd-state;
+                        upd-text: root.upd-text;
+                        upd-progress: root.upd-progress;
+                        upd-auto: root.upd-auto;
+                        upd-in-place: root.upd-in-place;
+                        upd-last-check: root.upd-last-check;
+                        upd-check => { root.upd-check(); }
+                        upd-install => { root.upd-install(); }
+                        upd-skip => { root.upd-skip(); }
+                        upd-auto-toggled(on) => { root.upd-auto-toggled(on); }
                         set-global-hotkey(i) => { root.set-global-hotkey(i); }
                         hotkey-log-toggled(on) => { root.hotkey-log = on; root.hotkey-log-toggled(on); }
                         close => { root.settings-open = false; }
