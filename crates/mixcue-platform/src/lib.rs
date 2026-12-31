@@ -10,6 +10,7 @@ use linux as imp;
 
 mod devices;
 pub mod hotkeys;
+pub mod update;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VirtualMic {
