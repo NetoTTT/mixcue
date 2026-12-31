@@ -2568,6 +2568,7 @@ name = "mixcue-platform"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "mixcue-core",
  "sha2",
  "ureq",
  "windows",

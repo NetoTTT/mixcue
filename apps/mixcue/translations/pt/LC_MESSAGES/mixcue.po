@@ -398,3 +398,66 @@ msgstr "Ouvir sons: também tocar na sua saída"
 
 msgid "Could not play sounds on {}: {}"
 msgstr "Não foi possível tocar os sons em {}: {}"
+
+msgid "Press up to 5 keys at the same time. Enter saves, Esc cancels."
+msgstr "Pressione até 5 teclas ao mesmo tempo. Enter salva, Esc cancela."
+
+msgid "Global hotkeys are not available on this system."
+msgstr "Atalhos globais não estão disponíveis neste sistema."
+
+msgid "No keys"
+msgstr "Nenhuma tecla"
+
+msgid "Replace"
+msgstr "Substituir"
+
+msgid "HOTKEYS"
+msgstr "ATALHOS"
+
+msgid "Stop all sounds"
+msgstr "Parar todos os sons"
+
+msgid "Turn Hear myself on or off"
+msgstr "Ligar ou desligar Ouvir minha voz"
+
+msgid "These hotkeys are now used by another app and may not work: {}"
+msgstr "Estes atalhos agora são usados por outro app e podem não funcionar: {}"
+
+msgid "Used by another MixCue sound: {}"
+msgstr "Usado por outro som do MixCue: {}"
+
+msgid "Already used by another app."
+msgstr "Já usado por outro app."
+
+msgid "Used by Windows."
+msgstr "Usado pelo Windows."
+
+msgid "Used by {}."
+msgstr "Usado por {}."
+
+msgid "Often used by {}. It may trigger both."
+msgstr "Costuma ser usado por {}. Os dois podem disparar."
+
+msgid "This key will trigger while you type."
+msgstr "Esta tecla vai disparar enquanto você digita."
+
+msgid "Shares keys with {} in MixCue."
+msgstr "Compartilha teclas com {} no MixCue."
+
+msgid "Ready to use."
+msgstr "Pronto para usar."
+
+msgid "Listening: keyboard {} / mouse {}"
+msgstr "Escutando: teclado {} / mouse {}"
+
+msgid "No key seen yet. Press any key."
+msgstr "Nenhuma tecla vista ainda. Aperte qualquer tecla."
+
+msgid "Last key seen: {} (in background)"
+msgstr "Última tecla vista: {} (em segundo plano)"
+
+msgid "Last key seen: {}"
+msgstr "Última tecla vista: {}"
+
+msgid "Save hotkey events to hotkeys.log"
+msgstr "Salvar eventos de atalho em hotkeys.log"

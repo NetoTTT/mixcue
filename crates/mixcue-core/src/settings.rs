@@ -19,6 +19,15 @@ pub struct Settings {
     pub rename_mic_done: bool,
     pub language: String,
     pub overlay: OverlaySettings,
+    pub hotkeys: GlobalHotkeys,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GlobalHotkeys {
+    pub stop_all: Option<String>,
+    pub toggle_monitor: Option<String>,
+    pub log: bool,
 }
 
 impl Default for Settings {
@@ -37,6 +46,7 @@ impl Default for Settings {
             rename_mic_done: false,
             language: "auto".into(),
             overlay: OverlaySettings::default(),
+            hotkeys: GlobalHotkeys::default(),
         }
     }
 }
@@ -119,6 +129,11 @@ mod tests {
                     dy: 300,
                 },
                 position: None,
+            },
+            hotkeys: GlobalHotkeys {
+                stop_all: Some("Ctrl+Shift+Backspace".into()),
+                toggle_monitor: None,
+                log: true,
             },
         };
         assert_eq!(Settings::parse(&s.to_text()), s);

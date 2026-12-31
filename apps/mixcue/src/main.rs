@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod hotkeys;
 mod i18n;
 mod library;
 mod overlay;
@@ -672,28 +673,105 @@ fn start_stream(ui: &AppWindow, id: i32, stream: stream::Stream, trim: Trim) {
 }
 
 fn start_voice(ui: &AppWindow, id: i32, command: impl FnOnce(f32) -> Command) {
-    with_sounds(ui, |model| {
-        let Some(volume) = model.iter().find(|s| s.id == id).map(|s| s.volume) else {
+    let Some((_, _, volume)) = library::sound_info(id) else {
+        return;
+    };
+    let mut blocks = playback_blocks();
+    if let Err(cmd) = try_send(command(volume)) {
+        if !rebuild_engine(ui) {
             return;
-        };
-        let mut blocks = playback_blocks();
-        if let Err(cmd) = try_send(command(volume)) {
-            if !rebuild_engine(ui) {
-                return;
-            }
-            blocks = playback_blocks();
-            if try_send(cmd).is_err() {
-                return;
-            }
         }
-        STARTED.with(|s| s.borrow_mut().insert(id, blocks));
-        overlay::poke(true);
+        blocks = playback_blocks();
+        if try_send(cmd).is_err() {
+            return;
+        }
+    }
+    STARTED.with(|s| s.borrow_mut().insert(id, blocks));
+    overlay::poke(true);
+    with_sounds(ui, |model| {
         set_row(model, id, |s| {
             s.playing = true;
             s.progress = 0.0;
         });
     });
     ensure_poll(ui);
+}
+
+fn play(ui: &AppWindow, id: i32, hold: bool) {
+    let Some(rate) = engine_rate() else {
+        ui.set_notice(tr("Sounds can only play while the audio is running.").into());
+        return;
+    };
+    let cached = CLIPS.with(|c| {
+        c.borrow()
+            .get(&id)
+            .filter(|(r, _)| *r == rate)
+            .map(|(_, clip)| clip.clone())
+    });
+    if let Some(clip) = cached {
+        start_clip(ui, id, clip, rate);
+        return;
+    }
+    let Some(path) = PATHS.with(|p| p.borrow().get(&id).cloned()) else {
+        return;
+    };
+    let name = library::sound_info(id).map(|i| i.0).unwrap_or_default();
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let trim = library::trim_of(id);
+        let result = stream::open(&path, rate, trim.start_ms, trim.end_ms);
+        let _ = weak.upgrade_in_event_loop(move |ui| match result {
+            Ok(Opened::Stream(s)) => {
+                if !hold || hotkeys::still_held(id) {
+                    start_stream(&ui, id, s, trim);
+                }
+            }
+            Ok(Opened::Memory(clip)) => {
+                if let Some((_, old)) =
+                    CLIPS.with(|c| c.borrow_mut().insert(id, (rate, clip.clone())))
+                {
+                    RETIRED.with(|r| r.borrow_mut().push(old));
+                }
+                if !hold || hotkeys::still_held(id) {
+                    start_clip(&ui, id, clip, rate);
+                }
+            }
+            Err(e) => ui.set_notice(
+                i18n::trf("Could not play {}: {}", &[&name, &decode_error_text(&e)]).into(),
+            ),
+        });
+    });
+}
+
+fn stop_all(ui: &AppWindow) {
+    send(Command::StopAll);
+    overlay::poke(false);
+    with_sounds(ui, |model| {
+        for i in 0..model.row_count() {
+            let mut s = model.row_data(i).unwrap();
+            if s.playing {
+                s.playing = false;
+                s.progress = 0.0;
+                model.set_row_data(i, s);
+            }
+        }
+    });
+}
+
+fn set_hear_myself(ui: &AppWindow, on: bool) {
+    save_settings(|s| s.hear_myself = on);
+    let device = if monitor_wanted() {
+        fill_outputs(ui)
+    } else {
+        None
+    };
+    set_monitor(ui, device);
+}
+
+fn toggle_hear_myself(ui: &AppWindow) {
+    let on = !SETTINGS.with(|s| s.borrow().hear_myself);
+    ui.set_hear_myself(on);
+    set_hear_myself(ui, on);
 }
 
 fn ensure_poll(ui: &AppWindow) {
@@ -958,14 +1036,9 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     let weak = ui.as_weak();
     ui.on_hear_myself_toggled(move |on| {
-        let Some(ui) = weak.upgrade() else { return };
-        save_settings(|s| s.hear_myself = on);
-        let device = if monitor_wanted() {
-            fill_outputs(&ui)
-        } else {
-            None
-        };
-        set_monitor(&ui, device);
+        if let Some(ui) = weak.upgrade() {
+            set_hear_myself(&ui, on);
+        }
     });
     let weak = ui.as_weak();
     ui.on_hear_sounds_toggled(move |on| {
@@ -998,49 +1071,9 @@ fn main() -> Result<(), slint::PlatformError> {
     library::setup(&ui);
     let weak = ui.as_weak();
     ui.on_play(move |id| {
-        let Some(ui) = weak.upgrade() else { return };
-        let Some(rate) = engine_rate() else {
-            ui.set_notice(tr("Sounds can only play while the audio is running.").into());
-            return;
-        };
-        let cached = CLIPS.with(|c| {
-            c.borrow()
-                .get(&id)
-                .filter(|(r, _)| *r == rate)
-                .map(|(_, clip)| clip.clone())
-        });
-        if let Some(clip) = cached {
-            start_clip(&ui, id, clip, rate);
-            return;
+        if let Some(ui) = weak.upgrade() {
+            play(&ui, id, false);
         }
-        let Some(path) = PATHS.with(|p| p.borrow().get(&id).cloned()) else {
-            return;
-        };
-        let name = ui
-            .get_sounds()
-            .iter()
-            .find(|s| s.id == id)
-            .map(|s| s.name.to_string())
-            .unwrap_or_default();
-        let weak = ui.as_weak();
-        let trim = library::trim_of(id);
-        std::thread::spawn(move || {
-            let result = stream::open(&path, rate, trim.start_ms, trim.end_ms);
-            let _ = weak.upgrade_in_event_loop(move |ui| match result {
-                Ok(Opened::Stream(s)) => start_stream(&ui, id, s, trim),
-                Ok(Opened::Memory(clip)) => {
-                    if let Some((_, old)) =
-                        CLIPS.with(|c| c.borrow_mut().insert(id, (rate, clip.clone())))
-                    {
-                        RETIRED.with(|r| r.borrow_mut().push(old));
-                    }
-                    start_clip(&ui, id, clip, rate);
-                }
-                Err(e) => ui.set_notice(
-                    i18n::trf("Could not play {}: {}", &[&name, &decode_error_text(&e)]).into(),
-                ),
-            });
-        });
     });
     let weak = ui.as_weak();
     ui.on_stop(move |id| {
@@ -1050,19 +1083,9 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     let weak = ui.as_weak();
     ui.on_stop_all(move || {
-        send(Command::StopAll);
-        overlay::poke(false);
-        let Some(ui) = weak.upgrade() else { return };
-        with_sounds(&ui, |model| {
-            for i in 0..model.row_count() {
-                let mut s = model.row_data(i).unwrap();
-                if s.playing {
-                    s.playing = false;
-                    s.progress = 0.0;
-                    model.set_row_data(i, s);
-                }
-            }
-        });
+        if let Some(ui) = weak.upgrade() {
+            stop_all(&ui);
+        }
     });
     let weak = ui.as_weak();
     ui.on_set_volume(move |id, v| {
@@ -1080,7 +1103,7 @@ fn main() -> Result<(), slint::PlatformError> {
             library::set_mode(&ui, id, m);
         }
     });
-    ui.on_set_hotkey(|id| eprintln!("set-hotkey {id}: not implemented"));
+    hotkeys::setup(&ui);
 
     let fast = Rc::new(slint::Timer::default());
     let fast_weak = Rc::downgrade(&fast);
@@ -1160,6 +1183,7 @@ fn main() -> Result<(), slint::PlatformError> {
     });
 
     ui.run()?;
+    hotkeys::shutdown();
     library::save_now();
     SETTINGS.with(|s| {
         let _ = s.borrow().save();

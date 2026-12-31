@@ -1,6 +1,7 @@
 //! Creates the virtual mic with `pactl` (PulseAudio or PipeWire-pulse): a null sink receives
 //! MixCue's output and a remap source over its monitor is what apps see as a microphone.
 
+pub mod hotkeys;
 pub mod overlay;
 
 use crate::{InstallError, InstallStep, Vendor, VirtualMic};

@@ -1,5 +1,27 @@
 import { Theme, MicState } from "../theme.slint";
-import { Button, Picker, Slider, Toggle } from "controls.slint";
+import { Button, Picker, Slider, Toggle, Keycap } from "controls.slint";
+
+component HotkeyLine inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> keys;
+    callback clicked();
+    spacing: Theme.s3;
+    Text {
+        text: root.label;
+        color: Theme.ink;
+        font-size: Theme.type-body;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+    VerticalLayout {
+        alignment: center;
+        Keycap {
+            width: 160px;
+            text: root.keys;
+            clicked => { root.clicked(); }
+        }
+    }
+}
 
 component Section inherits Rectangle {
     in property <string> title;
@@ -43,6 +65,12 @@ export component SettingsView inherits Rectangle {
     in property <bool> overlay-adjusting;
     in property <[string]> overlay-screens;
     in property <int> overlay-screen;
+    in property <string> stop-all-hotkey;
+    in property <string> monitor-hotkey;
+    in property <string> hotkey-diagnostic;
+    in property <bool> hotkey-log;
+    callback set-global-hotkey(int);
+    callback hotkey-log-toggled(bool);
     callback close();
     callback overlay-enabled-toggled(bool);
     callback overlay-mode-selected(int);
@@ -308,6 +336,31 @@ export component SettingsView inherits Rectangle {
                             font-size: Theme.type-body;
                             wrap: word-wrap;
                         }
+                    }
+                }
+                Section {
+                    title: @tr("HOTKEYS");
+                    HotkeyLine {
+                        label: @tr("Stop all sounds");
+                        keys: root.stop-all-hotkey;
+                        clicked => { root.set-global-hotkey(0); }
+                    }
+                    HotkeyLine {
+                        label: @tr("Turn Hear myself on or off");
+                        keys: root.monitor-hotkey;
+                        clicked => { root.set-global-hotkey(1); }
+                    }
+                    Text {
+                        text: root.hotkey-diagnostic;
+                        color: Theme.muted;
+                        font-family: Theme.mono;
+                        font-size: Theme.type-caption;
+                        wrap: word-wrap;
+                    }
+                    Toggle {
+                        label: @tr("Save hotkey events to hotkeys.log");
+                        checked: root.hotkey-log;
+                        toggled(on) => { root.hotkey-log-toggled(on); }
                     }
                 }
                 Section {

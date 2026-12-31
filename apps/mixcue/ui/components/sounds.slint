@@ -133,7 +133,7 @@ export component SoundRow inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 width: 112px;
-                if root.sound.hotkey != "": Keycap {
+                Keycap {
                     text: root.sound.hotkey;
                     clicked => { root.set-hotkey(root.sound.id); }
                 }
@@ -274,7 +274,7 @@ export component SoundTile inherits Rectangle {
                         }
                     }
                 }
-                if root.sound.hotkey != "": Rectangle {
+                Rectangle {
                     min-width: key.preferred-width + 12px;
                     border-radius: Theme.r-sm;
                     border-width: 1px;
@@ -285,8 +285,8 @@ export component SoundTile inherits Rectangle {
                         clicked => { root.set-hotkey(root.sound.id); }
                     }
                     key := Text {
-                        text: root.sound.hotkey;
-                        color: Theme.ink;
+                        text: root.sound.hotkey == "" ? "+" : root.sound.hotkey;
+                        color: root.sound.hotkey == "" ? Theme.faint : Theme.ink;
                         font-family: Theme.mono;
                         font-size: Theme.type-caption;
                     }
