@@ -31,27 +31,25 @@ jobs:
       - name: version.json
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
         run: |
-          if gh release view $TAG --repo "$GITHUB_REPOSITORY" --json tagName,publishedAt,url,assets > release.json; then
-            jq '
-              def pick(f): ([.assets[] | select(.name | test(f)) | .url] | first) // .url;
-              {
-                version: (.tagName | ltrimstr("v")),
-                date: (.publishedAt | .[0:10]),
-                url: .url,
-                assets: {
-                  windows_installer: pick("setup\\.exe$"),
-                  windows_portable: pick("portable\\.exe$"),
-                  linux_appimage: pick("\\.AppImage$"),
-                  linux_deb: pick("\\.deb$")
-                }
-              }' release.json > site/version.json
-          else
-            echo "no release found, the site falls back to the releases page"
+          set -euo pipefail
+          if ! gh api "repos/$GITHUB_REPOSITORY/releases/latest" > release.json; then
+            echo "no published release, the site falls back to the releases page"
             rm -f site/version.json
+            exit 0
           fi
-          cat site/version.json || true
+          TAG=$(jq -r .tag_name release.json)
+          echo "latest published release: $TAG"
+          mkdir -p rel
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -D rel -p SHA256SUMS -p '*.sig' || true
+          touch rel/SHA256SUMS
+          jq -R -n '[inputs | capture("^(?<h>[0-9a-fA-F]{64}) [ *](?<n>.+)$") | {(.n): (.h | ascii_downcase)}] | add // {}' rel/SHA256SUMS > sums.json
+          shopt -s nullglob
+          for f in rel/*.sig; do
+            jq -n --arg n "$(basename "$f" .sig)" --rawfile s "$f" '{($n): ($s | rtrimstr("\n"))}'
+          done | jq -s 'add // {}' > sigs.json
+          jq --slurpfile sums sums.json --slurpfile sigs sigs.json -f .github/version.jq release.json > site/version.json
+          cat site/version.json
       - uses: actions/upload-pages-artifact@v4
         with:
           path: site

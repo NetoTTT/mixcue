@@ -13,6 +13,7 @@ enum Pending {
     Sound(Item),
     Folder(String),
     List(u32),
+    Action(Box<dyn FnOnce(&AppWindow)>),
 }
 
 struct Editor {
@@ -737,6 +738,15 @@ fn add_folder(ui: &AppWindow) {
     });
 }
 
+pub fn ask_action(
+    ui: &AppWindow,
+    text: String,
+    action: String,
+    f: impl FnOnce(&AppWindow) + 'static,
+) {
+    ask(ui, Pending::Action(Box::new(f)), text, action);
+}
+
 fn ask(ui: &AppWindow, pending: Pending, text: String, action: String) {
     with_state(|s| s.pending = Some(pending));
     ui.set_confirm_text(text.into());
@@ -817,6 +827,7 @@ fn confirmed(ui: &AppWindow) {
         return;
     };
     match pending {
+        Pending::Action(f) => return f(ui),
         Pending::Sound(item) => {
             if let Some(id) = with_state(|s| s.ids.get(&item.key).copied()) {
                 crate::stop_sound(ui, id);

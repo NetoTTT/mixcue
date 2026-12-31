@@ -461,3 +461,129 @@ msgstr "Última tecla vista: {}"
 
 msgid "Save hotkey events to hotkeys.log"
 msgstr "Salvar eventos de atalho em hotkeys.log"
+
+msgid "Could not reach the update server: {}"
+msgstr "Não foi possível acessar o servidor de atualizações: {}"
+
+msgid "The update information is invalid: {}"
+msgstr "As informações da atualização são inválidas: {}"
+
+msgid "This version has no download for your system yet."
+msgstr "Esta versão ainda não tem download para o seu sistema."
+
+msgid "The update download address is not secure."
+msgstr "O endereço de download da atualização não é seguro."
+
+msgid "The update is larger than allowed."
+msgstr "A atualização é maior do que o permitido."
+
+msgid "The download is incomplete or has the wrong size."
+msgstr "O download está incompleto ou com tamanho errado."
+
+msgid "The download is corrupted (checksum mismatch)."
+msgstr "O download está corrompido (checksum não confere)."
+
+msgid "The update is not signed."
+msgstr "A atualização não está assinada."
+
+msgid "The update signature does not match. It was not installed."
+msgstr "A assinatura da atualização não confere. Ela não foi instalada."
+
+msgid "This build cannot install updates. Download the new version from the website."
+msgstr "Esta versão não consegue instalar atualizações. Baixe a nova versão pelo site."
+
+msgid "Not enough disk space for the update."
+msgstr "Não há espaço em disco suficiente para a atualização."
+
+msgid "No permission to write the update: {}"
+msgstr "Sem permissão para gravar a atualização: {}"
+
+msgid "Could not save the update: {}"
+msgstr "Não foi possível salvar a atualização: {}"
+
+msgid "Could not start the new version: {}"
+msgstr "Não foi possível iniciar a nova versão: {}"
+
+msgid "Update cancelled."
+msgstr "Atualização cancelada."
+
+msgid "Never checked"
+msgstr "Nunca verificado"
+
+msgid "Last checked just now"
+msgstr "Verificado agora mesmo"
+
+msgid "Last checked {} min ago"
+msgstr "Verificado há {} min"
+
+msgid "Last checked {} h ago"
+msgstr "Verificado há {} h"
+
+msgid "Last checked {} days ago"
+msgstr "Verificado há {} dias"
+
+msgid "Checking for updates…"
+msgstr "Procurando atualizações…"
+
+msgid "MixCue is up to date."
+msgstr "O MixCue está atualizado."
+
+msgid "Version {} is available."
+msgstr "A versão {} está disponível."
+
+msgid "Version {} is available: {}"
+msgstr "A versão {} está disponível: {}"
+
+msgid "Downloading MixCue {}…"
+msgstr "Baixando o MixCue {}…"
+
+msgid "MixCue {} is ready. Restart to apply it."
+msgstr "O MixCue {} está pronto. Reinicie para aplicar."
+
+msgid "MixCue {} is downloaded and verified."
+msgstr "O MixCue {} foi baixado e verificado."
+
+msgid "Update refused: {}"
+msgstr "Atualização recusada: {}"
+
+msgid "Sounds are playing. Stop them and restart MixCue to update now?"
+msgstr "Há sons tocando. Parar os sons e reiniciar o MixCue para atualizar agora?"
+
+msgid "Update now"
+msgstr "Atualizar agora"
+
+msgid "Starting the update…"
+msgstr "Iniciando a atualização…"
+
+msgid "The new version was saved to your Downloads folder. Install it from there."
+msgstr "A nova versão foi salva na sua pasta Downloads. Instale a partir de lá."
+
+msgid "MixCue {} is available."
+msgstr "O MixCue {} está disponível."
+
+msgid "Download"
+msgstr "Baixar"
+
+msgid "Release notes"
+msgstr "Novidades"
+
+msgid "Skip this version"
+msgstr "Pular esta versão"
+
+msgid "Restart to update"
+msgstr "Reiniciar para atualizar"
+
+msgid "UPDATES"
+msgstr "ATUALIZAÇÕES"
+
+msgid "MixCue {}"
+msgstr "MixCue {}"
+
+msgid "Check now"
+msgstr "Verificar agora"
+
+msgid "Check for updates on startup"
+msgstr "Procurar atualizações ao iniciar"
+
+msgid "Open"
+msgstr "Abrir"

@@ -69,6 +69,17 @@ export component SettingsView inherits Rectangle {
     in property <string> monitor-hotkey;
     in property <string> hotkey-diagnostic;
     in property <bool> hotkey-log;
+    in property <string> app-version;
+    in property <int> upd-state;
+    in property <string> upd-text;
+    in property <float> upd-progress;
+    in property <bool> upd-auto;
+    in property <bool> upd-in-place;
+    in property <string> upd-last-check;
+    callback upd-check();
+    callback upd-install();
+    callback upd-skip();
+    callback upd-auto-toggled(bool);
     callback set-global-hotkey(int);
     callback hotkey-log-toggled(bool);
     callback close();
@@ -361,6 +372,70 @@ export component SettingsView inherits Rectangle {
                         label: @tr("Save hotkey events to hotkeys.log");
                         checked: root.hotkey-log;
                         toggled(on) => { root.hotkey-log-toggled(on); }
+                    }
+                }
+                Section {
+                    title: @tr("UPDATES");
+                    HorizontalLayout {
+                        spacing: Theme.s3;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            Text {
+                                text: @tr("MixCue {}", root.app-version);
+                                color: Theme.ink;
+                                font-size: Theme.type-body;
+                            }
+                            Text {
+                                text: root.upd-last-check;
+                                color: Theme.muted;
+                                font-family: Theme.mono;
+                                font-size: Theme.type-caption;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: @tr("Check now");
+                                enabled: root.upd-state != 1 && root.upd-state != 4;
+                                clicked => { root.upd-check(); }
+                            }
+                        }
+                    }
+                    Toggle {
+                        label: @tr("Check for updates on startup");
+                        checked: root.upd-auto;
+                        toggled(on) => { root.upd-auto-toggled(on); }
+                    }
+                    if root.upd-text != "": Text {
+                        text: root.upd-state == 4 && root.upd-progress > 0 ? root.upd-text + " " + Math.round(root.upd-progress * 100) + "%" : root.upd-text;
+                        color: root.upd-state == 5 ? Theme.coral : Theme.muted;
+                        font-size: Theme.type-body;
+                        wrap: word-wrap;
+                    }
+                    if root.upd-state == 4: Rectangle {
+                        height: 6px;
+                        border-radius: 3px;
+                        background: Theme.paper-deep;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * Math.clamp(root.upd-progress, 0, 1);
+                            border-radius: 3px;
+                            background: Theme.signal-dark;
+                        }
+                    }
+                    if root.upd-state == 3 || root.upd-state == 6: HorizontalLayout {
+                        spacing: Theme.s3;
+                        Button {
+                            text: root.upd-state == 6 ? (root.upd-in-place ? @tr("Restart to update") : @tr("Open")) : root.upd-in-place ? @tr("Update now") : @tr("Download");
+                            primary: true;
+                            clicked => { root.upd-install(); }
+                        }
+                        if root.upd-state == 3: Button {
+                            text: @tr("Skip this version");
+                            clicked => { root.upd-skip(); }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
                     }
                 }
                 Section {
